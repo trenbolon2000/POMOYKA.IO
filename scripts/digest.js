@@ -6,16 +6,23 @@
 // Картинка: тот же рендер, фиксированный текст «Итоги дня» (в подписи его нет).
 //
 // Запуск: node --env-file=.env scripts/digest.js
-// Расписание: отдельный суточный workflow (.github/workflows/digest.yml).
+// Расписание: отдельный суточный workflow (.github/workflows/digest.yml); не чаще
+// раза в MIN_HOURS_BETWEEN часов.
 
 import { pathToFileURL } from 'node:url';
 import { db } from '../lib/db.js';
 import { renderCard } from '../lib/card.js';
 import { sendPhoto, CAPTION_LIMIT } from '../lib/telegram.js';
+import { getState, setState } from '../lib/state.js';
 
 const TOP_N = 7;
 const WINDOW_HOURS = 24;
 const TITLE_MAX = 140; // обрезка одной строки списка
+// Дайджест запускают и внешний будильник (точно в 17:47 UTC), и запасное
+// расписание GitHub (опаздывает на часы). Второй дайджест за сутки не нужен:
+// если прошлый ушёл меньше MIN_HOURS_BETWEEN часов назад — пропускаем.
+const MIN_HOURS_BETWEEN = 20;
+const LAST_KEY = 'digest_last';
 
 // Кнопка под дайджестом — вход в игру «Джекпот» (мини-приложение @PomoykaJackpotbot).
 const JACKPOT_BUTTON = {
@@ -47,6 +54,13 @@ export function buildCaption(rows) {
 }
 
 async function main() {
+  const last = await getState(db, LAST_KEY);
+  const hoursAgo = last?.at ? (Date.now() - Date.parse(last.at)) / 3600_000 : Infinity;
+  if (hoursAgo < MIN_HOURS_BETWEEN) {
+    console.log(`Дайджест уже ушёл ${hoursAgo.toFixed(1)} ч назад (msg ${last.message_id}) — второй за сутки не шлём.`);
+    return;
+  }
+
   const since = new Date(Date.now() - WINDOW_HOURS * 3600_000).toISOString();
 
   const { data: rows, error } = await db
@@ -69,6 +83,7 @@ async function main() {
   const result = await sendPhoto(TELEGRAM_CHANNEL_ID, png, caption, undefined, JACKPOT_BUTTON);
 
   console.log(`Дайджест отправлен: msg ${result.message_id}, позиций ${rows.length}`);
+  await setState(db, LAST_KEY, { at: new Date().toISOString(), message_id: result.message_id });
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1]).href) {

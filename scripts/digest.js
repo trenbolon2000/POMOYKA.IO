@@ -6,14 +6,16 @@
 // Картинка: тот же рендер, фиксированный текст «Итоги дня» (в подписи его нет).
 //
 // Запуск: node --env-file=.env scripts/digest.js
-// Расписание: отдельный суточный workflow (.github/workflows/digest.yml); не чаще
-// раза в MIN_HOURS_BETWEEN часов.
+// Когда: в первом запуске конвейера внутри DIGEST_WINDOW_UTC (lib/config.js),
+// не чаще раза в MIN_HOURS_BETWEEN часов. Запасной workflow
+// digest.yml делает то же самое, если конвейер в этот вечер не запустился.
 
 import { pathToFileURL } from 'node:url';
 import { db } from '../lib/db.js';
 import { renderCard } from '../lib/card.js';
 import { sendPhoto, CAPTION_LIMIT } from '../lib/telegram.js';
 import { getState, setState } from '../lib/state.js';
+import { DIGEST_WINDOW_UTC } from '../lib/config.js';
 
 const TOP_N = 7;
 const WINDOW_HOURS = 24;
@@ -53,7 +55,25 @@ export function buildCaption(rows) {
   return caption;
 }
 
+// Сейчас окно «Итогов дня» (DIGEST_WINDOW_UTC)?
+const minutesOf = (hhmm) => {
+  const [h, m] = hhmm.split(':').map(Number);
+  return h * 60 + m;
+};
+function inDigestWindow(now = new Date()) {
+  const t = now.getUTCHours() * 60 + now.getUTCMinutes();
+  const [from, to] = DIGEST_WINDOW_UTC.map(minutesOf);
+  return t >= from && t < to;
+}
+
 async function main() {
+  // Вне окна — молча пропускаем (конвейер вызывает дайджест в каждом запуске).
+  // DIGEST_FORCE=1 — отправить сейчас, вне окна (ручной запуск).
+  if (!inDigestWindow() && process.env.DIGEST_FORCE !== '1') {
+    console.log(`«Итоги дня»: не время (окно ${DIGEST_WINDOW_UTC.join('–')} UTC = 20:45–23:00 МСК).`);
+    return;
+  }
+
   const last = await getState(db, LAST_KEY);
   const hoursAgo = last?.at ? (Date.now() - Date.parse(last.at)) / 3600_000 : Infinity;
   if (hoursAgo < MIN_HOURS_BETWEEN) {

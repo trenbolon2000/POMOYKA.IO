@@ -2,6 +2,7 @@
 //
 // Выпуск рубрики «Абсурд власти» (scripts/power.js), если он одобрен и ждёт,
 // выходит первым — с надписью рубрики на карточке.
+// Ночная пауза 01:00–08:00 по Москве (lib/config.js): посты копятся до утра.
 //
 // Отбор (§7): absurdity_score >= 7, safety_flag = false, posted_to_telegram = false,
 // есть переписанный заголовок и выжимка, новость не старше MAX_AGE_DAYS.
@@ -21,7 +22,7 @@ import { db } from '../lib/db.js';
 import { renderCard } from '../lib/card.js';
 import { sendPhoto } from '../lib/telegram.js';
 import { buildCaption } from '../lib/caption.js';
-import { MAX_AGE_DAYS, MIN_GAP_MINUTES } from '../lib/config.js';
+import { MAX_AGE_DAYS, MIN_GAP_MINUTES, QUIET_HOURS_MSK } from '../lib/config.js';
 import { POWER_LABEL, POWER_REGION, powerSourceIds, idList } from '../lib/power.js';
 
 export { buildCaption }; // подпись теперь в lib/caption.js — общая с рубрикой
@@ -82,12 +83,28 @@ async function lastPostedAt() {
   return data?.posted_at ? Date.parse(data.posted_at) : 0;
 }
 
+const GAP_SLACK_MINUTES = 5;
+
+// Час по Москве (0–23).
+const moscowHour = (d = new Date()) =>
+  Number(new Intl.DateTimeFormat('en-GB', { hour: 'numeric', hourCycle: 'h23', timeZone: 'Europe/Moscow' }).format(d));
+
 async function main() {
   const limit = Number(process.argv[2]) || POST_LIMIT_DEFAULT;
 
-  // Темп: не чаще одной публикации в MIN_GAP_MINUTES.
+  // Ночная пауза: посты копятся до утра (QUIET_HOURS_MSK в lib/config.js).
+  const [quietFrom, quietTo] = QUIET_HOURS_MSK;
+  const hour = moscowHour();
+  if (hour >= quietFrom && hour < quietTo) {
+    console.log(`Ночная пауза ${quietFrom}:00–${quietTo}:00 по Москве (сейчас ${hour} ч) — пост выйдет утром.`);
+    return;
+  }
+
+  // Темп: не чаще одной публикации в MIN_GAP_MINUTES. Запас 5 минут: запуск через
+  // ровно 90 минут видит «89,9» — пост публикуется на секунды позже начала
+  // запуска, — и без запаса выходил бы раз в 2 часа вместо 90 минут.
   const sinceLast = (Date.now() - (await lastPostedAt())) / 60000;
-  if (sinceLast < MIN_GAP_MINUTES) {
+  if (sinceLast < MIN_GAP_MINUTES - GAP_SLACK_MINUTES) {
     console.log(
       `Рано: последняя публикация ${Math.round(sinceLast)} мин назад ` +
         `(минимум ${MIN_GAP_MINUTES}). Пропускаем.`,

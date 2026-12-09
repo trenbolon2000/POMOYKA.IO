@@ -49,7 +49,7 @@ jobs:
                   t = datetime.datetime.strptime(created, '%Y-%m-%dT%H:%M:%SZ')
                   days[t.date()].append((t, event, result))
               out += [f'## {title}', '',
-                      '| День | по расписанию | вручную/пуш | неуспешных | время старта (UTC) |',
+                      '| День | по расписанию GitHub | будильник, вручную, пуш | неуспешных | время старта по расписанию GitHub (UTC) |',
                       '|---|---|---|---|---|']
               for d in sorted(days, reverse=True):
                   runs = sorted(days[d])

@@ -1,0 +1,56 @@
+name: trial-nomat
+
+# Проба «без мата» (trial/nomat.js): 20 последних постов канала заново — тем же
+# рерайтом, но без мата; рядом — как вышло. Запускается сама при пуше в ветку
+# trial-nomat и вручную. В базу ничего не пишет, в канал ничего не отправляет:
+# ключей Telegram у этого workflow нет. Отчёт коммитится обратно в эту же ветку
+# (trial/report/), чтобы его можно было прочитать без входа в GitHub.
+
+on:
+  push:
+    branches: [trial-nomat]
+    paths-ignore: ['trial/report/**']
+  workflow_dispatch: {}
+
+concurrency:
+  group: trial-nomat
+  cancel-in-progress: true
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    permissions:
+      contents: write # только чтобы закоммитить отчёт в эту ветку
+    env:
+      SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+      SUPABASE_SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}
+      LLM_BASE_URL: ${{ secrets.LLM_BASE_URL }}
+      LLM_API_KEY: ${{ secrets.LLM_API_KEY }}
+      LLM_MODEL: ${{ secrets.LLM_MODEL }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - run: npm ci
+
+      - name: trial
+        run: |
+          mkdir -p trial/report
+          node trial/nomat.js 2>&1 | tee trial/report/nomat-log.txt
+        timeout-minutes: 15
+        continue-on-error: true
+
+      - name: save report
+        if: ${{ always() }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add trial/report
+          git commit -m "trial: проба без мата ($(date -u +%F' '%H:%M) UTC)" || exit 0
+          git pull --rebase origin trial-nomat || true
+          git push origin HEAD:trial-nomat

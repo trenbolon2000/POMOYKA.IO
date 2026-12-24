@@ -2,7 +2,7 @@
 //
 //   Этап 0 (копеечный): по одним заголовкам, пачками по 40, отсеиваем то, где точно
 //                      ничего нелепого. Раздумья выключены.
-//   Этап 1 (дешёвый): заголовок + выжимка из RSS -> is_absurd, score 1-10, safety_flag.
+//   Этап 1 (дешёвый; раздумья — только для прошедших быструю оценку): заголовок + выжимка из RSS -> is_absurd, score 1-10, safety_flag.
 //                      Ленты рубрики «Абсурд власти» сюда не попадают (scripts/power.js).
 //   Этап 2 (рерайт):   только для прошедших порог. Сначала сверка дублей
 //                      (lib/dedup.js): та же история за неделю уже опубликована
@@ -269,7 +269,12 @@ async function processRow(row, recent, stock) {
 
   const side = sideOf(row.source?.region); // «СНГ» / «Запад» у лент «абсурда систем», иначе null
 
-  const s1 = await chatJson(stage1Messages({ ...input, systems: Boolean(side) }));
+  // Сначала быстрая оценка без раздумий. Раздумья — две трети цены, поэтому включаем
+  // их только для того, что быстрая оценка пропустила: решает вторая.
+  const msgs = stage1Messages({ ...input, systems: Boolean(side) });
+  const passes = (r) => !r.safety_flag && r.is_absurd && clampScore(r.score) >= REWRITE_THRESHOLD;
+  let s1 = await chatJson(msgs, FAST);
+  if (passes(s1)) s1 = await chatJson(msgs);
   const score = clampScore(s1.score);
   const safety = Boolean(s1.safety_flag);
   const patch = { absurdity_score: score, safety_flag: safety };
@@ -278,7 +283,7 @@ async function processRow(row, recent, stock) {
   let fullText = false;
   let dupOf = null;
   let mat = null;
-  let passed = !safety && s1.is_absurd && score >= REWRITE_THRESHOLD;
+  let passed = passes(s1);
   // Полный текст тянем до сверки дублей: в нём имена, ники и места, по которым
   // видно, тот же это случай или другой с похожим заголовком.
   const article = passed ? await fetchArticleText(row.original_url) : null;

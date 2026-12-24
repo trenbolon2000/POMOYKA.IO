@@ -34,7 +34,7 @@ RSS проверенных weird-разделов англоязычных СМ�
    Отбрасывает записи без даты и старше `MAX_AGE_DAYS`. Дедуп по `original_url`
    (unique) + по нормализованному заголовку против последних ~1000 записей.
 2. `scripts/filter.js` — берёт необработанные записи (`absurdity_score IS NULL`),
-   батч 80:
+   до 200 заголовков за запуск:
    - проверка домена по чёрному списку сатиры (в коде, до LLM);
    - **этап 1** (дёшево): заголовок + выжимка из RSS → `{is_absurd, score 1–10,
      safety_flag}`. Старые события / ретроспективы занижаются;
@@ -47,10 +47,15 @@ RSS проверенных weird-разделов англоязычных СМ�
    - **ленты «абсурда систем»** (регионы `SYS-SNG`, `SYS-WEST`): оценка с разделом
      «Абсурд систем» из `prompts/editor.md` (остальные ленты его не видят). Оценка 8+
      выходит одна, 5–7 ждёт пару до 30 дней (решение владельца, 24.12.2026).
-   `scripts/rhyme.js` — рифма «СНГ — Запад»: не чаще раза в 12 часов DeepSeek V4 Pro
+   `scripts/rhyme.js` — рифма «СНГ — Запад»: не чаще раза в 12 часов модель
    ищет в запасе точную пару и пишет один пост из двух новостей, без вывода. На карточке
    плашка «Обмен опытом» с рукопожатием (`assets/icons/handshake.png`, Fluent Emoji, MIT). Вторая
    ссылка лежит в `app_state`, ключ `rhymes`.
+   **Расход** (решение владельца, 24.12.2026: не больше евро в месяц, `lib/budget.js`):
+   считаем цену каждого ответа по токенам, месячный потолок `MONTH_LIMIT_USD` открывается
+   по дням; в часы двойной цены (01–04 и 06–10 UTC по будням) отбор и рифмы ждут.
+   Перед оценкой — грубый отбор по заголовкам, пачками по 40, без раздумий: отсеянные
+   получают оценку 1.
 3. `scripts/post.js` — сначала выпуск «Абсурда власти», потом готовая рифма, потом
    обычная очередь: отбирает `score >= SCORE_THRESHOLD`, `!safety_flag`,
    `!posted`, есть рерайт, свежее `MAX_AGE_DAYS`. Записи с матом в заголовке или
@@ -80,8 +85,7 @@ RSS проверенных weird-разделов англоязычных СМ�
   WebSocket; на Node 20 падает).
 - **Supabase** (PostgreSQL, free tier).
 - **LLM:** OpenAI-совместимый эндпоинт, задаётся в `.env`. Сейчас **DeepSeek**,
-  `LLM_BASE_URL=https://api.deepseek.com`, `LLM_MODEL=deepseek-flash`, для рифм
-  `LLM_MODEL_PRO=deepseek-v4-pro` (имена моделей — в `pipeline.yml`, не в Secrets). Код от
+  `LLM_BASE_URL=https://api.deepseek.com`, `LLM_MODEL=deepseek-flash` (имя модели — в `pipeline.yml`, не в Secrets). Код от
   провайдера не зависит (`lib/llm.js` — тонкая обёртка над `/chat/completions`,
   `response_format: json_object`, ретрай на невалидный JSON).
 - **Telegram Bot API** — `sendPhoto` (multipart), `sendMessage`, `deleteMessage`
@@ -233,7 +237,8 @@ CLAUDE.md              рабочие правила проекта
 | Макс. возраст новости | `lib/config.js` `MAX_AGE_DAYS` | 10 дней |
 | Мин. интервал между постами | `lib/config.js` `MIN_GAP_MINUTES` | 90 мин |
 | Постов за запуск | `post.js` `POST_LIMIT_DEFAULT` | 1 |
-| Размер батча фильтра | `filter.js` `BATCH_DEFAULT` | 80 |
+| Заголовков за запуск | `filter.js` `BATCH_DEFAULT` | 200 |
+| Потолок расходов в месяц | `lib/config.js` `MONTH_LIMIT_USD` | 0,9 доллара |
 | Одна, без пары (ленты SYS-*) | `lib/config.js` `SOLO_MIN_SCORE` | 8 |
 | Сколько ждать рифму | `lib/config.js` `RHYME_WAIT_DAYS` | 30 дней |
 | Точность рифмы | `lib/config.js` `RHYME_MIN_STRENGTH` | 9 из 10 |

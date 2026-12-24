@@ -649,8 +649,13 @@ export async function runDry(db, now = Date.now(), log = console.log) {
 
 async function main() {
   const { db } = await import('../lib/db.js');
-  if (process.argv.includes('--dry')) await runDry(db);
-  else await runPower(db);
+  const { saveSpend } = await import('../lib/budget.js');
+  try {
+    if (process.argv.includes('--dry')) await runDry(db);
+    else await runPower(db);
+  } finally {
+    await saveSpend(db).catch((e) => console.error(`Расход не записан: ${e.message}`));
+  }
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1]).href) {

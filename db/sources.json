@@ -53,7 +53,7 @@
   { "name": "59.ru", "rss_url": "https://59.ru/rss-feeds/rss.xml", "region": "SYS-SNG", "active": true },
   { "name": "E1", "rss_url": "https://www.e1.ru/rss-feeds/rss.xml", "region": "SYS-SNG", "active": true },
   { "name": "НГС", "rss_url": "https://ngs.ru/rss-feeds/rss.xml", "region": "SYS-SNG", "active": true },
-  { "name": "Фонтанка", "rss_url": "https://fontanka.ru/rss-feeds/rss.xml", "region": "SYS-SNG", "active": true },
-  { "name": "BFM", "rss_url": "https://www.bfm.ru/news.rss", "region": "SYS-SNG", "active": true },
+  { "name": "Фонтанка", "rss_url": "https://fontanka.ru/rss-feeds/rss.xml", "region": "SYS-SNG", "active": false, "note": "выключена 24.12.2026: много новостей, за две пробы ни одной подходящей" },
+  { "name": "BFM", "rss_url": "https://www.bfm.ru/news.rss", "region": "SYS-SNG", "active": false, "note": "выключена 24.12.2026: много новостей, за две пробы ни одной подходящей" },
   { "name": "Tengrinews", "rss_url": "https://tengrinews.kz/news.rss", "region": "SYS-SNG", "active": true }
 ]

@@ -1,5 +1,7 @@
 // Шаг 3. Двухэтапная LLM-обработка необработанных записей news.
 //
+//   Этап 0 (копеечный): по одним заголовкам, пачками по 40, отсеиваем то, где точно
+//                      ничего нелепого. Раздумья выключены.
 //   Этап 1 (дешёвый): заголовок + выжимка из RSS -> is_absurd, score 1-10, safety_flag.
 //                      Ленты рубрики «Абсурд власти» сюда не попадают (scripts/power.js).
 //   Этап 2 (рерайт):   только для прошедших порог. Сначала сверка дублей
@@ -21,7 +23,8 @@ import { pathToFileURL } from 'node:url';
 import { extract } from '@extractus/article-extractor';
 import { db } from '../lib/db.js';
 import { isSatire } from '../lib/blacklist.js';
-import { chatJson, LlmAuthError, LlmError } from '../lib/llm.js';
+import { chatJson, FAST, LlmAuthError, LlmError } from '../lib/llm.js';
+import { isPeak, loadBudget, saveSpend } from '../lib/budget.js';
 import { findSameStory, loadRecentStories, toStory } from '../lib/dedup.js';
 import { notifyOwner } from '../lib/telegram.js';
 import { powerSourceIds, idList } from '../lib/power.js';
@@ -29,9 +32,12 @@ import { postMat } from '../lib/mat.js';
 import { NO_TEXT_MIN_SCORE, SOLO_MIN_SCORE } from '../lib/config.js';
 import { sideOf, loadStock } from '../lib/rhyme.js';
 
-const BATCH_DEFAULT = 80;
+const BATCH_DEFAULT = 200; // заголовков за запуск
+const GATE_CHUNK = 40; // заголовков в одном запросе
+const SAVE_EVERY = 10; // как часто записывать расход
 export const REWRITE_THRESHOLD = 5; // порог рерайта и публикации
 const FAIL_STREAK_ALERT = 3; // §8
+const ALERT_EVERY = 24; // повторное сообщение — раз в 24 запуска (12 часов)
 const ARTICLE_TIMEOUT_MS = 15_000;
 const ARTICLE_MAX_CHARS = 4000;
 
@@ -86,6 +92,39 @@ async function setState(key, value) {
 }
 
 // --- LLM-этапы ---
+export const gateMessages = (titles) => ({
+  system:
+    'Ниже заголовки новостей. Отбери те, за которыми МОЖЕТ стоять настоящая нелепость:\n' +
+    '- абсурд правил: штраф за доброе дело, живого записали в мёртвые, требуют справку, которой не бывает, ' +
+    'суд или мэрия по инструкции пришли к бреду;\n' +
+    '- странное происшествие, дикая выходка, животное не на своём месте, курьёзный рекорд;\n' +
+    '- нелепый поступок знаменитости.\n' +
+    'НЕ бери: обычную политику, войну, погоду, цены, аварии, преступления, спорт, назначения, советы, рекламу, ' +
+    'разводы и наряды звёзд без нелепости. Заголовок бывает скучным, а история — смешной: если намёк на нелепость ' +
+    'есть, бери. Верни строгий JSON: {"take": [номера]}. Нечего брать — пустой список.',
+  user: titles.map((t, i) => `${i + 1}. ${t}`).join('\n'),
+  temperature: 0,
+});
+
+// Грубый отбор. Отсеянным ставим оценку 1, чтобы больше к ним не возвращаться.
+// Пачка не удалась — её записи ждут следующего запуска.
+async function gate(rows) {
+  const taken = [];
+  for (let i = 0; i < rows.length; i += GATE_CHUNK) {
+    const part = rows.slice(i, i + GATE_CHUNK);
+    const r = await chatJson(gateMessages(part.map((x) => (x.title_original || '').slice(0, 200))), FAST);
+    if (!Array.isArray(r.take)) throw new LlmError('отбор по заголовкам: нет списка');
+    const take = new Set(r.take.map(Number));
+    const skip = part.filter((_, k) => !take.has(k + 1)).map((x) => x.id);
+    if (skip.length) {
+      const { error } = await db.from('news').update({ absurdity_score: 1, safety_flag: false }).in('id', skip);
+      if (error) throw error;
+    }
+    taken.push(...part.filter((_, k) => take.has(k + 1)));
+  }
+  return taken;
+}
+
 export function stage1Messages({ title, excerpt, src, systems = false }) {
   return {
     system:
@@ -284,8 +323,29 @@ async function processRow(row, recent, stock) {
   return { kind: 'scored', score, safety, rewritten, fullText, dupOf, mat, noText, held };
 }
 
+// budget.usd — то, что уже в базе; после записи обновляем и его, иначе left() врёт.
+async function saveSpendOnce(budget) {
+  try {
+    const total = await saveSpend(db);
+    if (total !== null) budget.set(total);
+  } catch (e) {
+    console.error(`Расход не записан: ${e.message}`);
+  }
+}
+
 async function main() {
   const batch = Number(process.argv[2]) || BATCH_DEFAULT;
+
+  if (isPeak()) {
+    console.log('Час двойной цены у DeepSeek — отбор подождёт.');
+    return;
+  }
+  const budget = await loadBudget(db);
+  console.log(`Потрачено за ${budget.month}: $${budget.usd.toFixed(3)}, сегодня можно ещё $${Math.max(0, budget.left()).toFixed(3)}`);
+  if (budget.left() <= 0) {
+    console.log('Дневной потолок расходов — отбор продолжится завтра.');
+    return;
+  }
 
   // Записи лент рубрики «Абсурд власти» основной отбор не трогает: политика не
   // попадает в общий поток, их раз в неделю разбирает scripts/power.js. Не
@@ -297,10 +357,20 @@ async function main() {
     .select('id, original_url, title_original, content_original, source:sources(name, region)')
     .is('absurdity_score', null);
   if (powerIds.length) query = query.not('source_id', 'in', idList(powerIds));
-  const { data: rows, error } = await query.order('fetched_at', { ascending: true }).limit(batch);
+  const { data: all, error } = await query.order('fetched_at', { ascending: true }).limit(batch);
   if (error) throw error;
 
-  console.log(`К обработке: ${rows.length} (лимит ${batch})`);
+  let authError = null;
+  let gateError = null;
+  let rows = [];
+  try {
+    rows = await gate(all);
+  } catch (e) {
+    if (e instanceof LlmAuthError) authError = e;
+    else gateError = e;
+    console.error(`ERR   отбор по заголовкам: ${e.message}`);
+  }
+  console.log(`Заголовков ${all.length} (лимит ${batch}), к обработке: ${rows.length}`);
 
   // Список для защиты от дублей. Не загрузился — прогон идёт без неё, а не падает.
   let recent = null;
@@ -324,9 +394,14 @@ async function main() {
   let mats = 0;
   let noTexts = 0;
   let helds = 0;
-  let authError = null;
+  let done = 0;
 
   for (const row of rows) {
+    if (budget.left() <= 0) {
+      console.log('Дневной потолок расходов — остальное завтра.');
+      break;
+    }
+    if (++done % SAVE_EVERY === 0) await saveSpendOnce(budget);
     try {
       const r = await processRow(row, recent, stock);
       ok++;
@@ -367,22 +442,26 @@ async function main() {
       `ошибок ${errs}${authError ? ', LLM auth/оплата: ' + authError.message : ''}`,
   );
 
+  await saveSpendOnce(budget);
+
   // §8: учёт подряд неудачных запусков.
-  const attempted = ok + errs + (authError ? 1 : 0);
+  const attempted = ok + errs + (authError || gateError ? 1 : 0);
   if (attempted > 0 && ok === 0) {
     const streak = (Number(await getState('llm_fail_streak')) || 0) + 1;
     await setState('llm_fail_streak', streak);
     console.error(`Неудачных LLM-запусков подряд: ${streak}`);
-    if (streak >= FAIL_STREAK_ALERT) {
+    if (streak >= FAIL_STREAK_ALERT && (streak - FAIL_STREAK_ALERT) % ALERT_EVERY === 0) {
       await notifyOwner(
-        `⚠️ Помойка: LLM-этап не отработал ${streak} запуска подряд. ` +
+        /HTTP 402/.test(authError?.message || '')
+          ? '⚠️ Помойка: на счёте DeepSeek кончились деньги, новые посты не выходят. Напомню через 12 часов.'
+          : `⚠️ Помойка: LLM-этап не отработал ${streak} запуска подряд. ` +
           `Проверь баланс и ключ (модель ${process.env.LLM_MODEL}). ` +
           `Последняя ошибка: ${authError?.message || 'нет успешных обработок'}`,
       );
     }
     process.exit(1);
   }
-  if (ok > 0) await setState('llm_fail_streak', 0);
+  if (ok > 0 || (all.length && !attempted)) await setState('llm_fail_streak', 0);
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1]).href) {

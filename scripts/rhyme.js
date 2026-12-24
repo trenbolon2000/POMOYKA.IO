@@ -1,7 +1,7 @@
 // Рифма «СНГ — Запад»: один пост из двух новостей, без вывода — читатель рифмует сам.
 //
 // Новости лент SYS-* с оценкой 5–7 ждут в запасе до RHYME_WAIT_DAYS дней (кладёт
-// их scripts/filter.js). Здесь модель посильнее ищет среди них точную пару и пишет
+// их scripts/filter.js). Здесь модель ищет среди них точную пару и пишет
 // пост. Пара становится одной записью: текст — у новости СНГ, вторая уходит
 // из запаса, её название и ссылка — в app_state. Публикует scripts/post.js.
 //
@@ -10,7 +10,8 @@
 
 import { pathToFileURL } from 'node:url';
 import { db } from '../lib/db.js';
-import { chatJson, PRO } from '../lib/llm.js';
+import { chatJson, LONG } from '../lib/llm.js';
+import { isPeak, loadBudget, saveSpend } from '../lib/budget.js';
 import { postMat } from '../lib/mat.js';
 import { getState, setState } from '../lib/state.js';
 import { RHYME_KEY, loadStock, sideOf } from '../lib/rhyme.js';
@@ -60,7 +61,7 @@ async function write(a, b) {
   const msgs = rhymeMessages(a, b);
   let user = msgs.user;
   for (let i = 0; i < 2; i++) {
-    const r = await chatJson({ ...msgs, user }, PRO);
+    const r = await chatJson({ ...msgs, user }, LONG);
     const title = String(r.rewritten_title_ru || '').trim();
     const summary = String(r.summary_ru || '').trim();
     const problem = rhymeProblem(title, summary);
@@ -72,6 +73,10 @@ async function write(a, b) {
 }
 
 async function main(now = Date.now()) {
+  if (isPeak(now) || (await loadBudget(db, now)).left() <= 0) {
+    console.log('Рифма: час двойной цены или дневной потолок расходов — позже.');
+    return;
+  }
   const state = (await getState(db, RHYME_KEY)) || {};
   const hours = state.checked ? (now - Date.parse(state.checked)) / 3600_000 : Infinity;
   if (hours < RHYME_EVERY_HOURS) {
@@ -86,7 +91,7 @@ async function main(now = Date.now()) {
     return;
   }
 
-  const r = await chatJson(pairMessages(stock), PRO);
+  const r = await chatJson(pairMessages(stock), LONG);
   const used = new Set();
   const found = (Array.isArray(r.pairs) ? r.pairs : [])
     .map((p) => ({ ...p, a: stock[Number(p.sng) - 1], b: stock[Number(p.west) - 1] }))
@@ -122,8 +127,10 @@ async function main(now = Date.now()) {
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1]).href) {
-  main().catch((e) => {
-    console.error('Рифма не отработала:', e.message || e);
-    process.exit(1);
-  });
+  main()
+    .catch((e) => {
+      console.error('Рифма не отработала:', e.message || e);
+      process.exitCode = 1;
+    })
+    .finally(() => saveSpend(db).catch((e) => console.error(`Расход не записан: ${e.message}`)));
 }

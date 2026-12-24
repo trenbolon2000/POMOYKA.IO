@@ -26,6 +26,7 @@ import { findSameStory, loadRecentStories, toStory } from '../lib/dedup.js';
 import { notifyOwner } from '../lib/telegram.js';
 import { powerSourceIds, idList } from '../lib/power.js';
 import { postMat } from '../lib/mat.js';
+import { NO_TEXT_MIN_SCORE } from '../lib/config.js';
 
 const BATCH_DEFAULT = 40;
 export const REWRITE_THRESHOLD = 5; // порог рерайта и публикации
@@ -48,7 +49,8 @@ const host = (url) => {
 const clampScore = (v) => Math.min(10, Math.max(0, Number(v) || 0));
 
 // Полный текст статьи для этапа 2. Тянем только для прошедших порог (~единицы за
-// прогон). Ошибка/пейволл/таймаут -> null, рерайт делается по выжимке из RSS.
+// прогон). Ошибка/пейволл/таймаут -> null: рерайт по выжимке из RSS, но только при
+// оценке от NO_TEXT_MIN_SCORE (lib/config.js).
 export async function fetchArticleText(url) {
   try {
     const timeout = new Promise((_, rej) =>
@@ -206,10 +208,13 @@ async function processRow(row, recent) {
   let fullText = false;
   let dupOf = null;
   let mat = null;
-  const passed = !safety && s1.is_absurd && score >= REWRITE_THRESHOLD;
+  let passed = !safety && s1.is_absurd && score >= REWRITE_THRESHOLD;
   // Полный текст тянем до сверки дублей: в нём имена, ники и места, по которым
   // видно, тот же это случай или другой с похожим заголовком.
   const article = passed ? await fetchArticleText(row.original_url) : null;
+  // Текста нет, а оценка невысокая — не берём: запись остаётся с оценкой, без рерайта.
+  const noText = passed && !article && score < NO_TEXT_MIN_SCORE;
+  if (noText) passed = false;
   // Дубль: та же история уже опубликована или стоит в очереди — рерайт не делаем.
   // Запись остаётся с оценкой, но без рерайта, поэтому в канал не попадёт.
   const dup = passed && recent ? await findSameStory({ title: input.title, text: article || input.excerpt }, recent) : null;
@@ -233,7 +238,7 @@ async function processRow(row, recent) {
   if (error) throw new LlmError(`БД update: ${error.message}`);
   // Новая история встала в очередь — следующие записи этого прогона сверяются и с ней.
   if (rewritten && recent) recent.push(toStory({ ...row, ...patch }));
-  return { kind: 'scored', score, safety, rewritten, fullText, dupOf, mat };
+  return { kind: 'scored', score, safety, rewritten, fullText, dupOf, mat, noText };
 }
 
 async function main() {
@@ -272,6 +277,7 @@ async function main() {
   let rewrites = 0;
   let dups = 0;
   let mats = 0;
+  let noTexts = 0;
   let authError = null;
 
   for (const row of rows) {
@@ -284,6 +290,9 @@ async function main() {
       } else if (r.dupOf) {
         dups++;
         console.log(`DUP ${String(r.score).padStart(2)} ${row.title_original?.slice(0, 70)}  ≈  ${r.dupOf.slice(0, 70)}`);
+      } else if (r.noText) {
+        noTexts++;
+        console.log(`БЕЗ ТЕКСТА ${r.score} — не берём: ${row.title_original?.slice(0, 80)}`);
       } else if (r.mat) {
         mats++;
         console.log(`МАТ ${String(r.score).padStart(2)} ${row.title_original?.slice(0, 70)} — в очередь не идёт: ${r.mat}`);
@@ -305,7 +314,7 @@ async function main() {
   }
 
   console.log(
-    `\nОбработано ${ok} (рерайт ${rewrites}, дублей ${dups}, снято за мат ${mats}, safety_flag ${flagged}, сатира ${satire}), ` +
+    `\nОбработано ${ok} (рерайт ${rewrites}, дублей ${dups}, снято за мат ${mats}, без текста ${noTexts}, safety_flag ${flagged}, сатира ${satire}), ` +
       `ошибок ${errs}${authError ? ', LLM auth/оплата: ' + authError.message : ''}`,
   );
 

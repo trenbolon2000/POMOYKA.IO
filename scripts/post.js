@@ -23,7 +23,8 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { db } from '../lib/db.js';
 import { renderCard } from '../lib/card.js';
 import { sendPhoto } from '../lib/telegram.js';
-import { buildCaption } from '../lib/caption.js';
+import { buildCaption, buildRhymeCaption } from '../lib/caption.js';
+import { loadPairs, RHYME_LABEL, RHYME_ICON } from '../lib/rhyme.js';
 import { MAX_AGE_DAYS, MIN_GAP_MINUTES, QUIET_HOURS_MSK } from '../lib/config.js';
 import { postMat } from '../lib/mat.js';
 import { POWER_LABEL, POWER_REGION, powerSourceIds, idList } from '../lib/power.js';
@@ -59,15 +60,14 @@ const withoutMat = (rows) =>
     return !bad.length;
   });
 
-async function publishRow(row) {
+// pair — вторая новость рифмы (scripts/rhyme.js), у обычной записи её нет.
+async function publishRow(row, pair) {
   const sourceName = row.source?.name || hostName(row.original_url);
-  const label = row.source?.region === POWER_REGION ? POWER_LABEL : null;
-  const png = renderCard({ title: row.title_rewritten, source: sourceName, label });
-  const caption = buildCaption({
-    summary: row.content_summary,
-    sourceName,
-    url: row.original_url,
-  });
+  const label = pair ? RHYME_LABEL : row.source?.region === POWER_REGION ? POWER_LABEL : null;
+  const png = renderCard({ title: row.title_rewritten, source: pair ? `${sourceName} · ${pair.name}` : sourceName, label, icon: pair ? RHYME_ICON : null });
+  const caption = pair
+    ? buildRhymeCaption({ summary: row.content_summary, sources: [{ name: sourceName, url: row.original_url }, pair] })
+    : buildCaption({ summary: row.content_summary, sourceName, url: row.original_url });
 
   const result = await sendPhoto(TELEGRAM_CHANNEL_ID, png, caption, 'HTML');
 
@@ -147,6 +147,25 @@ async function main() {
   }
   if (rows.length) console.log('Выпуск «Абсурда власти» — первым.');
 
+  // Потом — рифма, если она готова. Возраст не проверяем: одна из новостей могла
+  // ждать пару до RHYME_WAIT_DAYS дней.
+  const pairs = await loadPairs(db);
+  if (rows.length < limit && Object.keys(pairs).length) {
+    const { data, error } = await db
+      .from('news')
+      .select(COLS)
+      .in('id', Object.keys(pairs))
+      .eq('safety_flag', false)
+      .eq('posted_to_telegram', false)
+      .not('title_rewritten', 'is', null)
+      .not('content_summary', 'is', null)
+      .limit(limit);
+    if (error) throw error;
+    const ready = withoutMat(data);
+    if (ready.length) console.log('Рифма — вне очереди.');
+    rows = [...rows, ...ready].slice(0, limit);
+  }
+
   const freshSince = new Date(Date.now() - MAX_AGE_DAYS * 24 * 3600 * 1000).toISOString();
   let regularQuery = db
     .from('news')
@@ -165,7 +184,8 @@ async function main() {
   if (rows.length < limit) {
     const { data: regular, error } = await regularQuery;
     if (error) throw error;
-    rows = [...rows, ...withoutMat(regular)].slice(0, limit);
+    const have = new Set(rows.map((r) => r.id));
+    rows = [...rows, ...withoutMat(regular).filter((r) => !have.has(r.id))].slice(0, limit);
   }
 
   console.log(`К публикации: ${rows.length} (лимит ${limit})`);
@@ -174,7 +194,7 @@ async function main() {
   let failed = 0;
   for (const [i, row] of rows.entries()) {
     try {
-      const mid = await publishRow(row);
+      const mid = await publishRow(row, pairs[row.id]);
       posted++;
       console.log(`OK   msg ${mid} — ${row.title_rewritten}`);
     } catch (e) {

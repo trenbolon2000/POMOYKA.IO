@@ -7,7 +7,7 @@
 //
 // Дедупликация:
 //   1. original_url — unique-констрейнт в БД (upsert ignoreDuplicates).
-//   2. нормализованный заголовок — сверка с последними ~200 записями и с тем,
+//   2. нормализованный заголовок — сверка с последними ~1000 записями и с тем,
 //      что уже добавлено в этом же прогоне (одна новость расходится по многим
 //      изданиям с разными URL).
 //
@@ -20,7 +20,8 @@ import { MAX_AGE_DAYS } from '../lib/config.js';
 import { syncSources, checkSilentFeeds } from './sources.js';
 
 const RSS_TIMEOUT_MS = 20_000;
-const RECENT_TITLES_LIMIT = 200;
+// Около двух суток при нынешнем потоке; больше 1000 строк Supabase за раз не отдаёт.
+const RECENT_TITLES_LIMIT = 1000;
 const MAX_AGE_MS = MAX_AGE_DAYS * 24 * 3600 * 1000;
 const UA =
   'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120 Safari/537.36';

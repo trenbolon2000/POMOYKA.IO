@@ -26,15 +26,21 @@ import { findSameStory, loadRecentStories, toStory } from '../lib/dedup.js';
 import { notifyOwner } from '../lib/telegram.js';
 import { powerSourceIds, idList } from '../lib/power.js';
 import { postMat } from '../lib/mat.js';
-import { NO_TEXT_MIN_SCORE } from '../lib/config.js';
+import { NO_TEXT_MIN_SCORE, SOLO_MIN_SCORE } from '../lib/config.js';
+import { sideOf, loadStock } from '../lib/rhyme.js';
 
-const BATCH_DEFAULT = 40;
+const BATCH_DEFAULT = 80;
 export const REWRITE_THRESHOLD = 5; // порог рерайта и публикации
 const FAIL_STREAK_ALERT = 3; // §8
 const ARTICLE_TIMEOUT_MS = 15_000;
 const ARTICLE_MAX_CHARS = 4000;
 
-export const EDITOR_PROMPT = readFileSync(new URL('../prompts/editor.md', import.meta.url), 'utf8').trim();
+// Раздел «Абсурд систем» видит только оценка лент SYS-*: так он проверен. Остальные
+// ленты, рерайт и рубрика работают по остальному тексту файла.
+const EDITOR_FILE = readFileSync(new URL('../prompts/editor.md', import.meta.url), 'utf8').trim();
+const SYSTEMS_RE = /\n### Абсурд систем[\s\S]*?(?=\n#{1,3} |$)/;
+export const SYSTEMS_PROMPT = (EDITOR_FILE.match(SYSTEMS_RE)?.[0] || '').trim();
+export const EDITOR_PROMPT = EDITOR_FILE.replace(SYSTEMS_RE, '').trim();
 if (EDITOR_PROMPT.length < 40) {
   throw new Error('prompts/editor.md пуст — это Шаг 0, его заполняет владелец');
 }
@@ -80,12 +86,13 @@ async function setState(key, value) {
 }
 
 // --- LLM-этапы ---
-export function stage1Messages({ title, excerpt, src }) {
+export function stage1Messages({ title, excerpt, src, systems = false }) {
   return {
     system:
       'Ты — редактор Telegram-канала подлинных абсурдных новостей. Ниже рабочие ' +
       'материалы редактора (якоря оценки и примеры стиля).\n\n' +
       EDITOR_PROMPT +
+      (systems ? `\n\n${SYSTEMS_PROMPT}` : '') +
       '\n\nОцени новость по ЗАГОЛОВКУ и НАЧАЛУ ТЕКСТА:\n' +
       '- score: насколько это абсурдный курьёз, число 1-10 (ориентир — якоря выше);\n' +
       '- is_absurd: true, если это подлинный курьёз, а не обычная новость;\n' +
@@ -134,6 +141,15 @@ export const PEOPLE_RULE =
   'пересказывай вовсе — ни как факт, ни со словами «по словам», «якобы», «есть ' +
   'версия»: эту часть истории опусти.';
 
+// Замечания владельца к текстам (24.12.2026).
+export const DIRECT_RULE =
+  'Ключевую деталь называй прямо, без эвфемизмов: шутка про размер члена — это «размер ' +
+  'члена», а не «мужское достоинство» и не «анатомия». Самую нелепую деталь ставь ' +
+  'последней. Не заканчивай юридическим хвостом («решение обжалуют», «проводится ' +
+  'проверка»). Если штраф или решение потом отменили — скажи об этом. Возраст — словами: ' +
+  '«37-летний лондонец», никогда «Имя, 37». Сроки и возраст не вычисляй сам: бери только ' +
+  'те, что прямо названы в тексте.';
+
 export function stage2Messages({ title, excerpt, src }) {
   return {
     system:
@@ -142,25 +158,29 @@ export function stage2Messages({ title, excerpt, src }) {
       'примеров.\n\n' +
       EDITOR_PROMPT +
       '\n\nПо исходной новости сделай:\n' +
-      '- rewritten_title_ru: хлёсткий заголовок на русском (без мата);\n' +
-      '- summary_ru: РОВНО один абзац, максимум 4 предложения. Только суть — ' +
-      'второстепенные детали, лишние даты и цифры отбрось, даже если они есть ' +
-      'в источнике.\n' +
+      '- rewritten_title_ru: хлёсткий заголовок на русском (без мата), до 80 знаков;\n' +
+      '- summary_ru: РОВНО один абзац, максимум 3 предложения, до 350 знаков. ' +
+      'Компактный текст всегда лучше развёрнутого. Только суть — второстепенные ' +
+      'детали, лишние даты и цифры отбрось, даже если они есть в источнике.\n' +
       `${NOMAT_RULE}\n` +
       'СТРОГО: не добавляй фактов, цифр, цитат и деталей, которых нет в исходном ' +
       'тексте. Верни строгий JSON: {"rewritten_title_ru": string, "summary_ru": string}' +
-      `\n\n${PEOPLE_RULE}`,
+      `\n\n${PEOPLE_RULE}\n\n${DIRECT_RULE}`,
     user: `ЗАГОЛОВОК: ${title}\nТЕКСТ: ${excerpt || '(нет)'}\nИСТОЧНИК: ${src}`,
   };
 }
 
 // Что не так с рерайтом: мат, его заменители (lib/mat.js) или длина; null — всё в порядке.
-export function violatesRules(summary, title = '') {
+// limits — предел длины: у рубрики «Абсурд власти» прежний, у новостей короче.
+const NEWS_LIMITS = { chars: 420, sentences: 4, ask: 'максимум 3 предложения, до 350 знаков', age: true };
+export function violatesRules(summary, title = '', limits = { chars: 550, sentences: 5, ask: 'один абзац до 4 предложений' }) {
   const s = summary || '';
   const bad = postMat(title, s);
   if (bad.length) return `есть мат или заменитель мата: ${bad.map((b) => `«${b.word}»`).join(', ')}`;
   const sentences = s.split(/[.!?]+(\s|$)/).filter((x) => x && x.trim().length > 3).length;
-  if (s.length > 550 || sentences > 5) return 'слишком длинно, нужен один абзац до 4 предложений';
+  if (s.length > limits.chars || sentences > limits.sentences) return `слишком длинно, нужен ${limits.ask}`;
+  const age = limits.age && `${title} ${s}`.match(/\p{Lu}\p{Ll}+, \d{2}(?=[,.])/u);
+  if (age) return `возраст записан как «${age[0]}», нужно «${age[0].slice(-2)}-летний»`;
   return null;
 }
 
@@ -170,7 +190,7 @@ export function violatesRules(summary, title = '') {
 export async function rewriteStory(input) {
   const msgs = stage2Messages(input);
   let s2 = await chatJson(msgs);
-  let problem = violatesRules(s2.summary_ru, s2.rewritten_title_ru);
+  let problem = violatesRules(s2.summary_ru, s2.rewritten_title_ru, NEWS_LIMITS);
   const retried = Boolean(problem);
   if (problem) {
     s2 = await chatJson({
@@ -178,17 +198,26 @@ export async function rewriteStory(input) {
       user:
         `${msgs.user}\n\nТвой предыдущий вариант нарушил правило: ${problem}.\n` +
         `Прежний заголовок: «${s2.rewritten_title_ru}»\nПрежний текст: «${s2.summary_ru}»\n` +
-        'Перепиши: без мата и без заменителей мата, один абзац, максимум 4 предложения. Тот же JSON.',
+        'Перепиши: без мата и без заменителей мата, один абзац, максимум 3 предложения, до 350 знаков. Тот же JSON.',
     });
-    problem = violatesRules(s2.summary_ru, s2.rewritten_title_ru);
+    problem = violatesRules(s2.summary_ru, s2.rewritten_title_ru, NEWS_LIMITS);
   }
   const title = String(s2.rewritten_title_ru || '').trim();
   const summary = String(s2.summary_ru || '').trim();
   return { title, summary, retried, problem, mat: postMat(title, summary) };
 }
 
+// Суть одной фразой — по ней scripts/rhyme.js ищет пару.
+const essenceMessages = ({ title, text }) => ({
+  system:
+    'Перескажи новость ОДНИМ предложением по-русски: место, что сделал человек, в чём ' +
+    'нелепость. Не больше 200 знаков, без имён частных людей. Только факты из текста. ' +
+    'Верни строгий JSON: {"t": string}',
+  user: `${title}\n${text}`,
+});
+
 // recent — опубликованное и очередь за неделю (lib/dedup.js); null — дедуп выключен.
-async function processRow(row, recent) {
+async function processRow(row, recent, stock) {
   const src = `${host(row.original_url)}${row.source?.name ? ` (${row.source.name})` : ''}`;
 
   // Сатирический домен — отсекаем в коде, без LLM. score 0 = не опубликуется.
@@ -199,7 +228,9 @@ async function processRow(row, recent) {
 
   const input = { title: row.title_original || '', excerpt: row.content_original || '', src };
 
-  const s1 = await chatJson(stage1Messages(input));
+  const side = sideOf(row.source?.region); // «СНГ» / «Запад» у лент «абсурда систем», иначе null
+
+  const s1 = await chatJson(stage1Messages({ ...input, systems: Boolean(side) }));
   const score = clampScore(s1.score);
   const safety = Boolean(s1.safety_flag);
   const patch = { absurdity_score: score, safety_flag: safety };
@@ -213,14 +244,25 @@ async function processRow(row, recent) {
   // видно, тот же это случай или другой с похожим заголовком.
   const article = passed ? await fetchArticleText(row.original_url) : null;
   // Текста нет, а оценка невысокая — не берём: запись остаётся с оценкой, без рерайта.
-  const noText = passed && !article && score < NO_TEXT_MIN_SCORE;
+  const hold = passed && side && score < SOLO_MIN_SCORE; // ждёт пару, одна не выходит
+  const noText = passed && !article && (hold || score < NO_TEXT_MIN_SCORE);
   if (noText) passed = false;
   // Дубль: та же история уже опубликована или стоит в очереди — рерайт не делаем.
   // Запись остаётся с оценкой, но без рерайта, поэтому в канал не попадёт.
-  const dup = passed && recent ? await findSameStory({ title: input.title, text: article || input.excerpt }, recent) : null;
+  const dup =
+    passed && recent
+      ? await findSameStory({ title: input.title, text: article || input.excerpt }, side ? [...recent, ...stock] : recent)
+      : null;
   if (dup) dupOf = dup.story.title;
 
-  if (passed && !dup) {
+  let held = false;
+  if (passed && !dup && hold) {
+    // В запас: суть лежит в content_summary, заголовка нет — поэтому ни очередь,
+    // ни канал запись не видят, её видит только scripts/rhyme.js.
+    const e = await chatJson(essenceMessages({ title: input.title, text: article }));
+    patch.content_summary = String(e.t || '').trim() || null;
+    held = Boolean(patch.content_summary);
+  } else if (passed && !dup) {
     fullText = Boolean(article);
     const rw = await rewriteStory({ ...input, excerpt: article || input.excerpt });
     if (rw.mat.length) {
@@ -238,7 +280,8 @@ async function processRow(row, recent) {
   if (error) throw new LlmError(`БД update: ${error.message}`);
   // Новая история встала в очередь — следующие записи этого прогона сверяются и с ней.
   if (rewritten && recent) recent.push(toStory({ ...row, ...patch }));
-  return { kind: 'scored', score, safety, rewritten, fullText, dupOf, mat, noText };
+  if (held) stock.push(toStory({ ...row, ...patch }));
+  return { kind: 'scored', score, safety, rewritten, fullText, dupOf, mat, noText, held };
 }
 
 async function main() {
@@ -251,7 +294,7 @@ async function main() {
   const powerIds = await powerSourceIds(db);
   let query = db
     .from('news')
-    .select('id, original_url, title_original, content_original, source:sources(name)')
+    .select('id, original_url, title_original, content_original, source:sources(name, region)')
     .is('absurdity_score', null);
   if (powerIds.length) query = query.not('source_id', 'in', idList(powerIds));
   const { data: rows, error } = await query.order('fetched_at', { ascending: true }).limit(batch);
@@ -261,10 +304,12 @@ async function main() {
 
   // Список для защиты от дублей. Не загрузился — прогон идёт без неё, а не падает.
   let recent = null;
+  const stock = [];
   if (rows.length) {
     try {
       recent = await loadRecentStories(db);
-      console.log(`Для сверки дублей: ${recent.length} историй за неделю\n`);
+      stock.push(...(await loadStock(db)).map(toStory));
+      console.log(`Для сверки дублей: ${recent.length} историй за неделю, в запасе для рифм ${stock.length}\n`);
     } catch (e) {
       console.error(`Сверка дублей выключена на этот прогон: ${e.message}\n`);
     }
@@ -278,11 +323,12 @@ async function main() {
   let dups = 0;
   let mats = 0;
   let noTexts = 0;
+  let helds = 0;
   let authError = null;
 
   for (const row of rows) {
     try {
-      const r = await processRow(row, recent);
+      const r = await processRow(row, recent, stock);
       ok++;
       if (r.kind === 'satire') {
         satire++;
@@ -293,6 +339,9 @@ async function main() {
       } else if (r.noText) {
         noTexts++;
         console.log(`БЕЗ ТЕКСТА ${r.score} — не берём: ${row.title_original?.slice(0, 80)}`);
+      } else if (r.held) {
+        helds++;
+        console.log(`ЖДЁТ РИФМУ ${r.score} ${row.title_original?.slice(0, 80)}`);
       } else if (r.mat) {
         mats++;
         console.log(`МАТ ${String(r.score).padStart(2)} ${row.title_original?.slice(0, 70)} — в очередь не идёт: ${r.mat}`);
@@ -314,7 +363,7 @@ async function main() {
   }
 
   console.log(
-    `\nОбработано ${ok} (рерайт ${rewrites}, дублей ${dups}, снято за мат ${mats}, без текста ${noTexts}, safety_flag ${flagged}, сатира ${satire}), ` +
+    `\nОбработано ${ok} (рерайт ${rewrites}, дублей ${dups}, снято за мат ${mats}, без текста ${noTexts}, ждут рифму ${helds}, safety_flag ${flagged}, сатира ${satire}), ` +
       `ошибок ${errs}${authError ? ', LLM auth/оплата: ' + authError.message : ''}`,
   );
 

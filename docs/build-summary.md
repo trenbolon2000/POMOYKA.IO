@@ -32,19 +32,27 @@ RSS проверенных weird-разделов англоязычных СМ�
 **`pipeline`** (`13,43 * * * *`, каждые 30 мин, не в :00 и :30):
 1. `scripts/parse.js` — RSS активных источников → черновые записи в `news`.
    Отбрасывает записи без даты и старше `MAX_AGE_DAYS`. Дедуп по `original_url`
-   (unique) + по нормализованному заголовку против последних ~200 записей.
+   (unique) + по нормализованному заголовку против последних ~1000 записей.
 2. `scripts/filter.js` — берёт необработанные записи (`absurdity_score IS NULL`),
-   батч 40:
+   батч 80:
    - проверка домена по чёрному списку сатиры (в коде, до LLM);
    - **этап 1** (дёшево): заголовок + выжимка из RSS → `{is_absurd, score 1–10,
      safety_flag}`. Старые события / ретроспективы занижаются;
    - **этап 2** (только при `score >= REWRITE_THRESHOLD`, `!safety_flag`):
      скачивает полный текст статьи (`@extractus/article-extractor`), переписывает
      на русский → `{rewritten_title_ru, summary_ru}`. Правила: без мата и без его
-     заменителей, один абзац до 4 предложений. Проверка в коде (`lib/mat.js`) + одна
+     заменителей, один абзац до 3 предложений и 350 знаков. Проверка в коде (`lib/mat.js`) + одна
      авто-попытка переписать при нарушении. Мат остался и после неё — текст в
      очередь не идёт.
-3. `scripts/post.js` — отбирает `score >= SCORE_THRESHOLD`, `!safety_flag`,
+   - **ленты «абсурда систем»** (регионы `SYS-SNG`, `SYS-WEST`): оценка с разделом
+     «Абсурд систем» из `prompts/editor.md` (остальные ленты его не видят). Оценка 8+
+     выходит одна, 5–7 ждёт пару до 30 дней (решение владельца, 24.12.2026).
+   `scripts/rhyme.js` — рифма «СНГ — Запад»: не чаще раза в 12 часов DeepSeek V4 Pro
+   ищет в запасе точную пару и пишет один пост из двух новостей, без вывода. На карточке
+   плашка «Обмен опытом» с рукопожатием (`assets/icons/handshake.png`, Fluent Emoji, MIT). Вторая
+   ссылка лежит в `app_state`, ключ `rhymes`.
+3. `scripts/post.js` — сначала выпуск «Абсурда власти», потом готовая рифма, потом
+   обычная очередь: отбирает `score >= SCORE_THRESHOLD`, `!safety_flag`,
    `!posted`, есть рерайт, свежее `MAX_AGE_DAYS`. Записи с матом в заголовке или
    тексте пропускает и берёт следующую. Публикует **не более 1 поста за
    запуск** и **не чаще 1 / `MIN_GAP_MINUTES`** (проверка по времени последней
@@ -72,7 +80,8 @@ RSS проверенных weird-разделов англоязычных СМ�
   WebSocket; на Node 20 падает).
 - **Supabase** (PostgreSQL, free tier).
 - **LLM:** OpenAI-совместимый эндпоинт, задаётся в `.env`. Сейчас **DeepSeek**,
-  `LLM_BASE_URL=https://api.deepseek.com`, `LLM_MODEL=deepseek-v4-flash`. Код от
+  `LLM_BASE_URL=https://api.deepseek.com`, `LLM_MODEL=deepseek-flash`, для рифм
+  `LLM_MODEL_PRO=deepseek-v4-pro` (имена моделей — в `pipeline.yml`, не в Secrets). Код от
   провайдера не зависит (`lib/llm.js` — тонкая обёртка над `/chat/completions`,
   `response_format: json_object`, ретрай на невалидный JSON).
 - **Telegram Bot API** — `sendPhoto` (multipart), `sendMessage`, `deleteMessage`
@@ -100,10 +109,12 @@ lib/db.js              клиент Supabase из env
 lib/llm.js             вызов LLM, типизированные ошибки LlmAuthError / LlmError
 lib/telegram.js        sendMessage, sendPhoto(parseMode), notifyOwner
 lib/blacklist.js       ~35 доменов сатиры, isSatire(url)
+lib/rhyme.js           запас историй и готовые пары
 lib/mat.js             поиск мата и его заменителей (рерайт и публикация)
 lib/card.js            рендер карточки PNG (canvas)
 scripts/parse.js       Шаг 2
 scripts/filter.js      Шаг 3
+scripts/rhyme.js       рифма «СНГ — Запад»
 scripts/post.js        Шаг 4
 scripts/digest.js      Шаг 5
 .github/workflows/pipeline.yml   parse → filter → post
@@ -187,7 +198,8 @@ CLAUDE.md              рабочие правила проекта
 - **Темп:** 1 пост / 90 мин (`MIN_GAP_MINUTES`), 1 пост за запуск. Крон при этом
   тикает каждые 30 мин ради свежести парсинга.
 - **Стиль рерайта:** без мата (решение владельца, декабрь 2026), один абзац до
-  4 предложений. Действует и в новостях, и в рубрике «Абсурд власти». С сентября
+  3 предложений и 350 знаков: «компактность всегда выигрывает у более развернутого
+  текста» (владелец, 24.12.2026; у рубрики прежний предел). Действует и в новостях, и в рубрике «Абсурд власти». С сентября
   по декабрь было правило «ровно одно матерное слово»; проба на 20 постах
   (ветка `trial-nomat`): по оценке Claude, без мата 12 текстов лучше, 5 — так же,
   3 — хуже.
@@ -221,7 +233,10 @@ CLAUDE.md              рабочие правила проекта
 | Макс. возраст новости | `lib/config.js` `MAX_AGE_DAYS` | 10 дней |
 | Мин. интервал между постами | `lib/config.js` `MIN_GAP_MINUTES` | 90 мин |
 | Постов за запуск | `post.js` `POST_LIMIT_DEFAULT` | 1 |
-| Размер батча фильтра | `filter.js` `BATCH_DEFAULT` | 40 |
+| Размер батча фильтра | `filter.js` `BATCH_DEFAULT` | 80 |
+| Одна, без пары (ленты SYS-*) | `lib/config.js` `SOLO_MIN_SCORE` | 8 |
+| Сколько ждать рифму | `lib/config.js` `RHYME_WAIT_DAYS` | 30 дней |
+| Точность рифмы | `lib/config.js` `RHYME_MIN_STRENGTH` | 9 из 10 |
 | Порог алерта об ошибке LLM | `filter.js` `FAIL_STREAK_ALERT` | 3 подряд |
 | Крон пайплайна | `pipeline.yml` | `13,43 * * * *` |
 | Время дайджеста | `digest.yml` | `47 17 * * *` (20:47 МСК) |

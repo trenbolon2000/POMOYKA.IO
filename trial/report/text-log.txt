@@ -1,0 +1,126 @@
+текст Daily Star — Weird News — Uri Geller claims he 'could be holding key to cloning John Lennon' as 
+текст Daily Star — Weird News — Brit doctor who 'died' for three minutes 'couldn't believe' what he sa
+нет   UPI — Odd News — Watch: Girl who walked past mountain lion was busy thinking about Poké — Request failed with error code 403
+нет   UPI — Odd News — Italian man amasses collection of 24,776 sugar packets — Request failed with error code 403
+нет   NDTV — Offbeat — Dutch Man Hitchhiking To North Korea From England Because It 'Sounded  — Request failed with error code 403
+нет   UPI — Odd News — Watch: Cat stows away in Amazon return package for 600-mile adventure — Request failed with error code 403
+нет   UPI — Odd News — Metal detectorist seeking lost ring finds explosive blasting cap — Request failed with error code 403
+нет   UPI — Odd News — Watch: Owl suspected in serial swooping attacks apprehended in Mass. — Request failed with error code 403
+текст Daily Star — Weird News — Man who 'died three times' says Jesus sent him back with a truly chill
+текст Mirror — Weird News — Boy opened brand new Lego set from Sainsbury's to find it full of past
+текст Metro UK — Weird — Naughty elves caught weeing outside someone’s home after sneaking out 
+нет   NDTV — Offbeat — United Airlines Passengers Guard Bathroom For 3 Hours After Man Locks  — Request failed with error code 403
+нет   UPI — Odd News — Look: California man's 8.7-inch arm hair is the longest in the world — Request failed with error code 403
+нет   Express — Weird — I died for 45 minutes during operation – I didn’t want to get back int — Request failed with error code 403
+текст Daily Star — Weird News — Bizarre 8ft golden statue of naked Trump paraded around UK city by mob
+текст Daily Star — Weird News — 'Time traveller' says he has photo from year 6000 and it's bad news fo
+нет   UPI — Odd News — Watch: British family sits down to eat 52-year-old Christmas pudding — Request failed with error code 403
+текст Сплетник — Жена Канье Уэста Бьянка Цензори представила робота — свою голую копию
+нет   NDTV — Offbeat — Watch: Real-Life Pixar 'Up' House Flies Over California With 609 Ballo — Request failed with error code 403
+текст Mirror — Weird News — World's top climber criticised for using leaf blower to help him scale
+текст Daily Star — Weird News — Uni students moving into new dorm room are met with vaseline-covered '
+нет   NDTV — Offbeat — Watch: 12-Foot Python Smashes Glass Enclosure Moments After Keeper Pre — Request failed with error code 403
+нет   NDTV — Offbeat — Miami Pardons Pigs Named After GTA 6 Duo Lucia And Jason — Request failed with error code 403
+нет   UPI — Odd News — Watch: Runaway ram on the lam visits New Jersey Turnpike — Request failed with error code 403
+нет   UPI — Odd News — Watch: Moose fight interrupted by Christmas light entanglement — Request failed with error code 403
+текст SoraNews24 — Japanese man earns Guinness record for releasing 250 AI-generated song
+нет   NDTV — Offbeat — Dunkin' Wants to Teach Aliens To Run Coffee Shop. Scientists Aren't On — Request failed with error code 403
+нет   NDTV — Offbeat — Michelle Obama Reveals Daughters Malia, Sasha Advised Her On Vibrator  — Request failed with error code 403
+текст Daily Star — Weird News — Woman died in motorbike crash, 'met God' and came back with chilling m
+нет   NDTV — Offbeat — Influencer Sells Forehead Space For Ads: 'Rent Is Due' — Request failed with error code 403
+текст Daily Star — Weird News — Christmas-mad woman, 19, swaps Britain to spend six months a year as S
+нет   NDTV — Offbeat — Watch: After Bihar's Viral Car Contest, Haryana Women Compete For 6 Ho — Request failed with error code 403
+нет   UPI — Odd News — Loose bull leads to impromptu rodeo in Massachusetts town — Request failed with error code 403
+текст Mirror — Weird News — Dog walker finds human jawbone on Scottish beach that could belong to 
+текст SoraNews24 — Japanese woman arrested for pouring curry powder on stranger’s bag ins
+текст Daily Star — Weird News — 'Time traveller' from 2050 shows horrifying aftermath of World War Thr
+нет   UPI — Odd News — Watch: Sea lion hits California highway, lounges on outdoor couch — Request failed with error code 403
+нет   UPI — Odd News — Pilots spot mysterious, 'large object' in the sky over Chicago — Request failed with error code 403
+нет   NDTV — Offbeat — He's 103, But British Officials Think He's 3 And Deny Him A Passport.  — Request failed with error code 403
+нет   NDTV — Offbeat — Watch: Woman Ends Up In Hospital After Swallowing Best Friend's Engage — Request failed with error code 403
+нет   NDTV — Offbeat — 1 Second Late, 30 Minutes' Salary Cut: Lucknow Teacher Shares Japan Wo — Request failed with error code 403
+текст Daily Star — Weird News — Dad scoffs 400 sprouts in 20 minutes as fans send 'thoughts and prayer
+нет   Express — Weird — 'Modern Nostradamus' terrifying 2027 prediction of 'complete blackout' — Request failed with error code 403
+текст Daily Star — Weird News — Humanity issued 'last Christmas' warning as aliens are 'plotting New Y
+нет   NDTV — Offbeat — Woman Furious After Airport Security Forces Her To Discard 200 Ounces  — Request failed with error code 403
+нет   NDTV — Offbeat — Woman Dials Emergency Number Because She 'Couldn't Deal' With Giant Sp — Request failed with error code 403
+текст Daily Star — Weird News — Man who 'married' hologram of fictional pop star, 16, awarded 'Medal o
+текст Daily Star — Weird News — Man who 'died' from killer infection says God revealed reason we're he
+текст Daily Star — Weird News — Model throws lavish Christmas party for her £15,000 boobs – 'my top em
+нет   NDTV — Offbeat — Rajasthan Woman Wins Sarpanch Election, Husband Crawls 3 Km To Thank G — Request failed with error code 403
+нет   UPI — Odd News — Look: Owl attempts to grab chihuahua, crashes into parked car — Request failed with error code 403
+нет   NDTV — Offbeat — Man Went To Turkey For Pecs, Woke Up With Female Breast Implants — Request failed with error code 403
+нет   NDTV — Offbeat — CCTV Captures Bizarre Moment Thieves Try To Kidnap Cow In Small Car, H — Request failed with error code 403
+# Новости без текста статьи: 14 дней
+
+Запуск 2026-12-24T03:54:53.833Z. Постов 53, с текстом 21.
+
+| День (МСК) | Вышло | С текстом | Без текста |
+|---|---|---|---|
+| 2026-12-10 | 8 | 2 | 6 |
+| 2026-12-11 | 5 | 3 | 2 |
+| 2026-12-12 | 0 | 0 | 0 |
+| 2026-12-13 | 2 | 1 | 1 |
+| 2026-12-14 | 2 | 1 | 1 |
+| 2026-12-15 | 5 | 3 | 2 |
+| 2026-12-16 | 4 | 1 | 3 |
+| 2026-12-17 | 8 | 3 | 5 |
+| 2026-12-18 | 4 | 2 | 2 |
+| 2026-12-19 | 6 | 2 | 4 |
+| 2026-12-20 | 2 | 0 | 2 |
+| 2026-12-21 | 3 | 3 | 0 |
+| 2026-12-22 | 2 | 0 | 2 |
+| 2026-12-23 | 2 | 0 | 2 |
+
+| Источник | Вышло | С текстом | Без текста |
+|---|---|---|---|
+| Daily Star — Weird News | 14 | 14 | 0 |
+| Express — Weird | 2 | 0 | 2 |
+| Metro UK — Weird | 1 | 1 | 0 |
+| Mirror — Weird News | 3 | 3 | 0 |
+| NDTV — Offbeat | 17 | 0 | 17 |
+| SoraNews24 | 2 | 2 | 0 |
+| UPI — Odd News | 13 | 0 | 13 |
+| Сплетник | 1 | 1 | 0 |
+
+## Почему нет текста
+
+- 13 × UPI — Odd News: Request failed with error code 403
+- 17 × NDTV — Offbeat: Request failed with error code 403
+- 2 × Express — Weird: Request failed with error code 403
+
+## Без текста
+
+- 2026-12-10 · 5 · UPI — Odd News · строка RSS 148 зн. · Девочка из Калифорнии прошла вплотную к пуме, не отрываясь от покемонов
+- 2026-12-10 · 5 · UPI — Odd News · строка RSS 150 зн. · Итальянец собрал 24 776 пакетиков сахара и стал рекордсменом Гиннесса
+- 2026-12-10 · 5 · NDTV — Offbeat · строка RSS 126 зн. · Голландец едет автостопом из Англии в Северную Корею: «звучало забавно»
+- 2026-12-10 · 5 · UPI — Odd News · строка RSS 129 зн. · Кот отправил себя в возврат: 600 миль в коробке Amazon
+- 2026-12-10 · 5 · UPI — Odd News · строка RSS 147 зн. · Металлодетектор в Мэне нашёл вместо кольца взрывной капсюль
+- 2026-12-10 · 7 · UPI — Odd News · строка RSS 149 зн. · В Массачусетсе поймали сову, подозреваемую в десятках нападений на головы людей
+- 2026-12-11 · 6 · NDTV — Offbeat · строка RSS 111 зн. · На борту United Airlines пассажиры три часа караулили туалет с запершимся мужчиной
+- 2026-12-11 · 6 · UPI — Odd News · строка RSS 129 зн. · Калифорниец отрастил волос с руки на 8,7 дюйма и попал в Книгу Гиннесса
+- 2026-12-13 · 8 · Express — Weird · строка RSS 86 зн. · Женщина 45 минут была клинически мертва и, по её словам, смотрела свою операцию сверху
+- 2026-12-14 · 5 · UPI — Odd News · строка RSS 149 зн. · Британец собрал семью на 52-летний пудинг бабушки — реликвия уничтожена
+- 2026-12-15 · 5 · NDTV — Offbeat · строка RSS 244 зн. · Дом из «Вверх» поднялся на 609 шарах и восемь часов летел над Калифорнией
+- 2026-12-15 · 6 · NDTV — Offbeat · строка RSS 149 зн. · 12-футовый питон разнёс стекло вольера сразу после того, как смотритель предсказал его побег
+- 2026-12-16 · 5 · NDTV — Offbeat · строка RSS 111 зн. · Мэр Майами официально помиловал двух свиней по кличкам из GTA 6
+- 2026-12-16 · 5 · UPI — Odd News · строка RSS 137 зн. · Сбежавший баран неделями скрывался в Нью-Джерси и засветился на съезде с трассы
+- 2026-12-16 · 6 · UPI — Odd News · строка RSS 140 зн. · На Аляске лоси подрались и один запутался в рождественской гирлянде
+- 2026-12-17 · 6 · NDTV — Offbeat · строка RSS 88 зн. · Dunkin Chile транслирует в космос инструкцию по франшизе — вдруг инопланетяне захотят открыть кофейню
+- 2026-12-17 · 5 · NDTV — Offbeat · строка RSS 102 зн. · Мишель Обама рассказала, что дочери советовали ей, какой вибратор выбрать, — и стыда не испытывают
+- 2026-12-17 · 6 · NDTV — Offbeat · строка RSS 87 зн. · Инфлюенсер из Нью-Йорка сдаёт лоб под рекламу — аренда не ждёт
+- 2026-12-17 · 5 · NDTV — Offbeat · строка RSS 117 зн. · Женщины в Харьяне шесть часов строчили ради швейной машинки
+- 2026-12-17 · 6 · UPI — Odd News · строка RSS 146 зн. · В Массачусетсе полиция гонялась за сбежавшим быком и поняла, что сериалы не заменят лассо
+- 2026-12-18 · 5 · UPI — Odd News · строка RSS 137 зн. · Морской лев в Калифорнии вышел на трассу и развалился на чужом диване
+- 2026-12-18 · 8 · UPI — Odd News · строка RSS 137 зн. · Пилоты над Чикаго заметили в небе крупный неопознанный объект
+- 2026-12-19 · 7 · NDTV — Offbeat · строка RSS 124 зн. · Британцу 103 года, но система считает его трёхлетним и отказывает в паспорте
+- 2026-12-19 · 7 · NDTV — Offbeat · строка RSS 79 зн. · Пранк с кольцом лучшей подруги: женщина проглотила украшение и попала в больницу
+- 2026-12-19 · 5 · NDTV — Offbeat · строка RSS 182 зн. · Учительница из Лакхнау опоздала в Японии на секунду и лишилась получаса зарплаты
+- 2026-12-19 · 5 · Express — Weird · строка RSS 132 зн. · «Современный Нострадамус» предрёк на 2027 год блэкаут: хакеры выключат свет целым городам
+- 2026-12-20 · 5 · NDTV — Offbeat · строка RSS 105 зн. · В аэропорту женщину заставили выбросить 200 унций грудного молока — пакеты оказались больше трёх унций
+- 2026-12-20 · 5 · NDTV — Offbeat · строка RSS 115 зн. · В Уэльсе женщина вызвала экстренные службы из-за гигантского паука
+- 2026-12-22 · 5 · NDTV — Offbeat · строка RSS 152 зн. · Муж прополз три километра к храму после победы жены на выборах сарпанча
+- 2026-12-22 · 5 · UPI — Odd News · строка RSS 149 зн. · Сова покусилась на чихуахуа и застряла в решётке припаркованной машины
+- 2026-12-23 · 8 · NDTV — Offbeat · строка RSS 119 зн. · Мужчина поехал в Турцию за мужской грудью — проснулся с женской
+- 2026-12-23 · 8 · NDTV — Offbeat · строка RSS 148 зн. · Корова отказалась ехать в угоне: похитители сбежали без добычи
+

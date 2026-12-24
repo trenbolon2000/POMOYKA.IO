@@ -1,0 +1,40 @@
+name: trial-text
+
+# Подсчёт для шага 2 (trial/text.js): сколько постов останется без новостей, у
+# которых нет текста статьи. Только чтение базы; ключей Telegram и модели здесь нет.
+
+on:
+  push:
+    branches: [trial-text]
+    paths-ignore: ['trial/report/**']
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: write # отчёт — в эту ветку
+    env:
+      SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+      SUPABASE_SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: count
+        continue-on-error: true
+        run: mkdir -p trial/report && node trial/text.js 2>&1 | tee trial/report/text-log.txt
+      - name: save report
+        if: ${{ always() }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add trial/report
+          git commit -m "trial: новости без текста ($(date -u +%F' '%H:%M) UTC)" || exit 0
+          git push origin HEAD:trial-text

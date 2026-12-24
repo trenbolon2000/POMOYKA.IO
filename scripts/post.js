@@ -10,6 +10,8 @@
 // Пост: карточка с заголовком (sendPhoto) + caption = выжимка / источник + ссылка.
 // Заголовок в подписи не повторяется: он уже на карточке. В базе он остаётся —
 // он нужен карточке, «Итогам дня» и «Джекпоту».
+// Пост с матом в заголовке или тексте не публикуется (lib/mat.js) — в том числе
+// старые тексты, которые ждали в очереди.
 // После успеха: posted_to_telegram = true, telegram_message_id, posted_at.
 //
 // Запуск: node --env-file=.env scripts/post.js [сколько_постов]
@@ -23,12 +25,14 @@ import { renderCard } from '../lib/card.js';
 import { sendPhoto } from '../lib/telegram.js';
 import { buildCaption } from '../lib/caption.js';
 import { MAX_AGE_DAYS, MIN_GAP_MINUTES, QUIET_HOURS_MSK } from '../lib/config.js';
+import { postMat } from '../lib/mat.js';
 import { POWER_LABEL, POWER_REGION, powerSourceIds, idList } from '../lib/power.js';
 
 export { buildCaption }; // подпись теперь в lib/caption.js — общая с рубрикой
 
 const POST_LIMIT_DEFAULT = 1;
 const SCORE_THRESHOLD = 5;
+const MAT_RESERVE = 50; // записей сверх лимита: снятую за мат заменяет следующая
 const GAP_MS = 1500; // пауза между постами, чтобы не ловить 429
 
 const { TELEGRAM_CHANNEL_ID } = process.env;
@@ -46,6 +50,14 @@ const hostName = (url) => {
 // задержать проверка владельцем.
 const POWER_MAX_AGE_DAYS = 30;
 const COLS = 'id, original_url, title_rewritten, content_summary, source:sources(name, region)';
+
+// Последний рубеж: запись с матом в канал не идёт.
+const withoutMat = (rows) =>
+  rows.filter((row) => {
+    const bad = postMat(row.title_rewritten, row.content_summary);
+    if (bad.length) console.log(`МАТ  не публикую (${bad.map((b) => b.word).join(', ')}) — ${row.title_rewritten}`);
+    return !bad.length;
+  });
 
 async function publishRow(row) {
   const sourceName = row.source?.name || hostName(row.original_url);
@@ -129,9 +141,9 @@ async function main() {
       .not('content_summary', 'is', null)
       .gte('fetched_at', powerSince)
       .order('fetched_at', { ascending: false })
-      .limit(limit);
+      .limit(limit + MAT_RESERVE);
     if (error) throw error;
-    rows = data;
+    rows = withoutMat(data).slice(0, limit);
   }
   if (rows.length) console.log('Выпуск «Абсурда власти» — первым.');
 
@@ -147,13 +159,13 @@ async function main() {
     .gte('source_published_at', freshSince)
     .order('absurdity_score', { ascending: false })
     .order('source_published_at', { ascending: false, nullsFirst: false })
-    .limit(limit - rows.length);
+    .limit(limit + MAT_RESERVE);
   // Записи рубрики в обычный поток не идут — только как выпуск выше.
   if (powerIds.length) regularQuery = regularQuery.not('source_id', 'in', idList(powerIds));
   if (rows.length < limit) {
     const { data: regular, error } = await regularQuery;
     if (error) throw error;
-    rows = [...rows, ...regular];
+    rows = [...rows, ...withoutMat(regular)].slice(0, limit);
   }
 
   console.log(`К публикации: ${rows.length} (лимит ${limit})`);

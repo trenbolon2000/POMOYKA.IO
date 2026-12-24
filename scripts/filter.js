@@ -25,6 +25,7 @@ import { chatJson, LlmAuthError, LlmError } from '../lib/llm.js';
 import { findSameStory, loadRecentStories, toStory } from '../lib/dedup.js';
 import { notifyOwner } from '../lib/telegram.js';
 import { powerSourceIds, idList } from '../lib/power.js';
+import { postMat } from '../lib/mat.js';
 
 const BATCH_DEFAULT = 40;
 export const REWRITE_THRESHOLD = 5; // порог рерайта и публикации
@@ -105,14 +106,27 @@ export function stage1Messages({ title, excerpt, src }) {
   };
 }
 
-// Правило для текстов, где есть названные живые люди (для всех лент). Мат,
-// приклеенный к человеку, — повод для иска об оскорблении; пересказанное
+// Голос без мата — и в новостях, и в «Абсурде власти» (scripts/power.js).
+// Проверено на 20 постах 11.12.2026 (ветка trial-nomat).
+export const NOMAT_RULE =
+  'ГОЛОС БЕЗ МАТА. В summary_ru нет мата — ни целиком, ни со звёздочками, ни ' +
+  'заменителей вроде «пипец», «капец», «охренеть», «офигеть», «хрен», «нафиг», ' +
+  '«фигня», «блин»: заменитель — тот же мат, только детский. В примерах редактора ' +
+  'выше мат есть — это прежняя версия голоса: бери из них ритм, порядок ' +
+  '(место → герои → суть) и ровный, почти протокольный тон, а мат не переноси. ' +
+  'Тон остаётся неформальным: короткие фразы, живой разговорный порядок слов; ' +
+  'разговорное слово можно, если оно точнее книжного. Смешно должно быть от точной ' +
+  'нелепой детали и от того, как спокойно о ней сказано. Лучше всего работает, когда ' +
+  'самая нелепая деталь стоит последней. Не объясняй шутку, не подмигивай читателю, ' +
+  'не добавляй выводов и морали.';
+
+// Правило для текстов, где есть названные живые люди (для всех лент). Грубость,
+// приклеенная к человеку, — повод для иска об оскорблении; пересказанное
 // обвинение — для иска о клевете, даже с оговоркой «по словам».
 export const PEOPLE_RULE =
-  'ПРАВИЛО ДЛЯ ЖИВЫХ ЛЮДЕЙ. Матерное слово — только про ситуацию, событие или их ' +
-  'итог («вышел полный пиздец», «затея оказалась хуёвой»). Никогда — как оценка, ' +
-  'ярлык или описание названного живого человека, его внешности, тела, семьи или ' +
-  'работы; не ставь матерное слово в одно предложение с именем человека. Слух ' +
+  'ПРАВИЛО ДЛЯ ЖИВЫХ ЛЮДЕЙ. Оценки, ярлыки и грубые слова — только про ситуацию, ' +
+  'событие или их итог; никогда — про названного живого человека, его внешность, ' +
+  'тело, семью или работу. Слух ' +
   'оставляй слухом: «по словам», «якобы», «как пишет …» — не превращай чужое ' +
   'заявление в факт. Обвинения в преступлениях против названных людей не ' +
   'пересказывай вовсе — ни как факт, ни со словами «по словам», «якобы», «есть ' +
@@ -130,9 +144,7 @@ export function stage2Messages({ title, excerpt, src }) {
       '- summary_ru: РОВНО один абзац, максимум 4 предложения. Только суть — ' +
       'второстепенные детали, лишние даты и цифры отбрось, даже если они есть ' +
       'в источнике.\n' +
-      'ЖЁСТКОЕ ПРАВИЛО: в summary_ru РОВНО ОДНО матерное слово — обязательно в ' +
-      'каждом тексте, даже если новость мрачновата. Не ноль, не два. Слово ' +
-      'точное и уместное, работает на контрасте с ровным тоном, не декоративное.\n' +
+      `${NOMAT_RULE}\n` +
       'СТРОГО: не добавляй фактов, цифр, цитат и деталей, которых нет в исходном ' +
       'тексте. Верни строгий JSON: {"rewritten_title_ru": string, "summary_ru": string}' +
       `\n\n${PEOPLE_RULE}`,
@@ -140,18 +152,37 @@ export function stage2Messages({ title, excerpt, src }) {
   };
 }
 
-// Корни распространённого русского мата — для проверки правила «одно слово».
-// Без \b: в JS он не работает как граница слова перед кириллицей.
-const SWEAR_RE =
-  /(бля[дхт]|блях|хуй|хуё|хуя|хуев|хуи|пизд|ебан|ёбан|ебал|ёбну|заеб|въеб|уеб|отъеб|наеб|подъеб|пиздец|охуе|нихуя|дохуя|похуй|нахуй|говн|дерьм|мудак|мудло|долбоёб|залуп|манда|г[ао]ндон|сран|обосра|засран|сук[аиуойе])/gi;
-
-export function violatesRules(summary) {
+// Что не так с рерайтом: мат, его заменители (lib/mat.js) или длина; null — всё в порядке.
+export function violatesRules(summary, title = '') {
   const s = summary || '';
-  const swears = s.match(SWEAR_RE) || [];
-  if (swears.length !== 1) return `матерных слов ${swears.length}, нужно ровно одно`;
+  const bad = postMat(title, s);
+  if (bad.length) return `есть мат или заменитель мата: ${bad.map((b) => `«${b.word}»`).join(', ')}`;
   const sentences = s.split(/[.!?]+(\s|$)/).filter((x) => x && x.trim().length > 3).length;
   if (s.length > 550 || sentences > 5) return 'слишком длинно, нужен один абзац до 4 предложений';
   return null;
+}
+
+// Рерайт одной новости: первая попытка и, если правило нарушено, вторая с указанием,
+// что не так. mat — что осталось после второй: такой текст в очередь не идёт.
+// Слишком длинный — идёт, как и раньше.
+export async function rewriteStory(input) {
+  const msgs = stage2Messages(input);
+  let s2 = await chatJson(msgs);
+  let problem = violatesRules(s2.summary_ru, s2.rewritten_title_ru);
+  const retried = Boolean(problem);
+  if (problem) {
+    s2 = await chatJson({
+      system: msgs.system,
+      user:
+        `${msgs.user}\n\nТвой предыдущий вариант нарушил правило: ${problem}.\n` +
+        `Прежний заголовок: «${s2.rewritten_title_ru}»\nПрежний текст: «${s2.summary_ru}»\n` +
+        'Перепиши: без мата и без заменителей мата, один абзац, максимум 4 предложения. Тот же JSON.',
+    });
+    problem = violatesRules(s2.summary_ru, s2.rewritten_title_ru);
+  }
+  const title = String(s2.rewritten_title_ru || '').trim();
+  const summary = String(s2.summary_ru || '').trim();
+  return { title, summary, retried, problem, mat: postMat(title, summary) };
 }
 
 // recent — опубликованное и очередь за неделю (lib/dedup.js); null — дедуп выключен.
@@ -174,6 +205,7 @@ async function processRow(row, recent) {
   let rewritten = false;
   let fullText = false;
   let dupOf = null;
+  let mat = null;
   const passed = !safety && s1.is_absurd && score >= REWRITE_THRESHOLD;
   // Полный текст тянем до сверки дублей: в нём имена, ники и места, по которым
   // видно, тот же это случай или другой с похожим заголовком.
@@ -185,22 +217,15 @@ async function processRow(row, recent) {
 
   if (passed && !dup) {
     fullText = Boolean(article);
-    const msgs = stage2Messages({ ...input, excerpt: article || input.excerpt });
-
-    let s2 = await chatJson(msgs);
-    const problem = violatesRules(s2.summary_ru);
-    if (problem) {
-      // Одна попытка переписать с явным указанием, что не так.
-      s2 = await chatJson({
-        system: msgs.system,
-        user:
-          `${msgs.user}\n\nТвой предыдущий вариант summary_ru нарушил правило: ${problem}.\n` +
-          `Прежний текст: «${s2.summary_ru}»\n` +
-          'Перепиши: РОВНО одно матерное слово, один абзац, максимум 4 предложения. Тот же JSON.',
-      });
+    const rw = await rewriteStory({ ...input, excerpt: article || input.excerpt });
+    if (rw.mat.length) {
+      // Мат остался и после второй попытки. Запись хранит оценку, но без рерайта
+      // не попадёт ни в очередь, ни в канал.
+      mat = rw.mat.map((m) => m.word).join(', ');
+    } else {
+      patch.title_rewritten = rw.title || null;
+      patch.content_summary = rw.summary || null;
     }
-    patch.title_rewritten = String(s2.rewritten_title_ru || '').trim() || null;
-    patch.content_summary = String(s2.summary_ru || '').trim() || null;
     rewritten = Boolean(patch.title_rewritten && patch.content_summary);
   }
 
@@ -208,7 +233,7 @@ async function processRow(row, recent) {
   if (error) throw new LlmError(`БД update: ${error.message}`);
   // Новая история встала в очередь — следующие записи этого прогона сверяются и с ней.
   if (rewritten && recent) recent.push(toStory({ ...row, ...patch }));
-  return { kind: 'scored', score, safety, rewritten, fullText, dupOf };
+  return { kind: 'scored', score, safety, rewritten, fullText, dupOf, mat };
 }
 
 async function main() {
@@ -246,6 +271,7 @@ async function main() {
   let flagged = 0;
   let rewrites = 0;
   let dups = 0;
+  let mats = 0;
   let authError = null;
 
   for (const row of rows) {
@@ -258,6 +284,9 @@ async function main() {
       } else if (r.dupOf) {
         dups++;
         console.log(`DUP ${String(r.score).padStart(2)} ${row.title_original?.slice(0, 70)}  ≈  ${r.dupOf.slice(0, 70)}`);
+      } else if (r.mat) {
+        mats++;
+        console.log(`МАТ ${String(r.score).padStart(2)} ${row.title_original?.slice(0, 70)} — в очередь не идёт: ${r.mat}`);
       } else {
         if (r.safety) flagged++;
         if (r.rewritten) rewrites++;
@@ -276,7 +305,7 @@ async function main() {
   }
 
   console.log(
-    `\nОбработано ${ok} (рерайт ${rewrites}, дублей ${dups}, safety_flag ${flagged}, сатира ${satire}), ` +
+    `\nОбработано ${ok} (рерайт ${rewrites}, дублей ${dups}, снято за мат ${mats}, safety_flag ${flagged}, сатира ${satire}), ` +
       `ошибок ${errs}${authError ? ', LLM auth/оплата: ' + authError.message : ''}`,
   );
 

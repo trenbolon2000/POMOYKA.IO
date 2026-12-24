@@ -1,6 +1,6 @@
 // Рубрика «Абсурд власти»: раз в неделю один пост — самая дикая задокументированная
 // деталь о людях у власти из расследования или большого материала уважаемого
-// издания. Тот же голос, одно матерное слово, надпись рубрики на карточке.
+// издания. Тот же голос, без мата, надпись рубрики на карточке.
 //
 // Когда: в первом запуске конвейера после пятницы 12:00 UTC, если выпуска этой
 // недели ещё не было (неделя — от пятницы 12:00 UTC до следующей). Опоздания
@@ -43,7 +43,8 @@ import { getState, setState } from '../lib/state.js';
 import { notifyOwner, sendPhoto } from '../lib/telegram.js';
 import { POWER_REVIEW } from '../lib/config.js';
 import { POWER_LABEL, POWER_REGION, powerSourceIds } from '../lib/power.js';
-import { EDITOR_PROMPT, PEOPLE_RULE, violatesRules } from './filter.js';
+import { postMat } from '../lib/mat.js';
+import { EDITOR_PROMPT, NOMAT_RULE, PEOPLE_RULE, violatesRules } from './filter.js';
 import { fetchFeed, excerpt as rssExcerpt, toIso } from './parse.js';
 import { loadSourceList } from './sources.js';
 
@@ -263,8 +264,7 @@ export function rewriteMessages(cand) {
       'деталь — прямо, без эвфемизмов. Обязательно назови издание, откуда факт («как ' +
       'выяснила ProPublica», «пишет BBC», «по документам, которые получило NPR») — латиницей, ' +
       'как в оригинале.\n' +
-      'ЖЁСТКОЕ ПРАВИЛО: в summary_ru РОВНО ОДНО матерное слово — про ситуацию, не про ' +
-      'человека. Не ноль, не два.\n' +
+      `${NOMAT_RULE}\n` +
       'СТРОГО: не добавляй фактов, цифр, цитат и деталей, которых нет в тексте статьи; не ' +
       'выдумывай прямую речь. Верни строгий JSON: {"rewritten_title_ru": string, "summary_ru": string}' +
       `\n\n${PEOPLE_RULE}`,
@@ -417,7 +417,7 @@ export async function pickIssue(items, previous, log = console.log) {
 export async function writeIssue(cand) {
   const msgs = rewriteMessages(cand);
   const problems = (s) =>
-    [violatesRules(s.summary_ru), namesOutlet(s.summary_ru, cand.item.source) ? null : 'не названо издание']
+    [violatesRules(s.summary_ru, s.rewritten_title_ru), namesOutlet(s.summary_ru, cand.item.source) ? null : 'не названо издание']
       .filter(Boolean)
       .join('; ');
   let s = await chatJson(msgs);
@@ -428,19 +428,16 @@ export async function writeIssue(cand) {
     s = await chatJson({
       system: msgs.system,
       user:
-        `${msgs.user}\n\nТвой предыдущий вариант summary_ru нарушил правило: ${problem}.\n` +
-        `Прежний текст: «${s.summary_ru}»\n` +
-        'Перепиши: РОВНО одно матерное слово, один абзац, максимум 4 предложения, издание ' +
+        `${msgs.user}\n\nТвой предыдущий вариант нарушил правило: ${problem}.\n` +
+        `Прежний заголовок: «${s.rewritten_title_ru}»\nПрежний текст: «${s.summary_ru}»\n` +
+        'Перепиши: без мата и без заменителей мата, один абзац, максимум 4 предложения, издание ' +
         'названо латиницей. Тот же JSON.',
     });
     problem = problems(s);
   }
-  return {
-    title: String(s.rewritten_title_ru || '').trim(),
-    summary: String(s.summary_ru || '').trim(),
-    retried,
-    problem: problem || null,
-  };
+  const title = String(s.rewritten_title_ru || '').trim();
+  const summary = String(s.summary_ru || '').trim();
+  return { title, summary, retried, problem: problem || null, mat: postMat(title, summary) };
 }
 
 // --- данные ---
@@ -601,6 +598,14 @@ export async function runPower(db, now = Date.now(), log = console.log) {
   }
 
   const rw = await writeIssue(chosen);
+  if (rw.mat.length) {
+    // Мат остался и после второй попытки — такой выпуск не публикуем.
+    report.reason = `в тексте и после второй попытки остался мат (${rw.mat.map((m) => m.word).join(', ')})`;
+    await setState(db, STATE_KEY, { week: iso(week), status: 'skipped', at: iso(now), reason: report.reason });
+    saveReport('propusk', week, { report, mode: 'Выпуска нет.' });
+    await notifyOwner(`«Абсурд власти»: на этой неделе выпуска нет — ${report.reason}.`);
+    return log(`Рубрика: неделя пропущена — ${report.reason}`);
+  }
   const { error } = await db
     .from('news')
     .update({

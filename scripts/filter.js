@@ -30,6 +30,7 @@ import { notifyOwner } from '../lib/telegram.js';
 import { powerSourceIds, idList } from '../lib/power.js';
 import { postMat } from '../lib/mat.js';
 import { proofread } from '../lib/proof.js';
+import { voicePost, voiceProblem, writeVoice } from '../lib/voice.js';
 import { NO_TEXT_MIN_SCORE, SOLO_MIN_SCORE } from '../lib/config.js';
 import { sideOf, loadStock } from '../lib/rhyme.js';
 
@@ -155,7 +156,7 @@ export function stage1Messages({ title, excerpt, src, systems = false }) {
   };
 }
 
-// Голос без мата — и в новостях, и в «Абсурде власти» (scripts/power.js).
+// Голос без мата — для рифм и «Абсурда власти»; у одиночных новостей свой (lib/voice.js).
 // Проверено на 20 постах 11.12.2026 (ветка trial-nomat).
 export const NOMAT_RULE =
   'ГОЛОС БЕЗ МАТА. В summary_ru нет мата — ни целиком, ни со звёздочками, ни ' +
@@ -190,61 +191,15 @@ export const DIRECT_RULE =
   '«37-летний лондонец», никогда «Имя, 37». Сроки и возраст не вычисляй сам: бери только ' +
   'те, что прямо названы в тексте.';
 
-export function stage2Messages({ title, excerpt, src }) {
-  return {
-    system:
-      'Ты — автор Telegram-канала абсурдных новостей. Ниже материалы редактора ' +
-      '(якоря оценки и примеры авторского стиля). Перенеси авторский стиль из ' +
-      'примеров.\n\n' +
-      EDITOR_PROMPT +
-      '\n\nПо исходной новости сделай:\n' +
-      '- rewritten_title_ru: хлёсткий заголовок на русском (без мата), до 80 знаков;\n' +
-      '- summary_ru: РОВНО один абзац, максимум 3 предложения, до 350 знаков. ' +
-      'Компактный текст всегда лучше развёрнутого. Только суть — второстепенные ' +
-      'детали, лишние даты и цифры отбрось, даже если они есть в источнике.\n' +
-      `${NOMAT_RULE}\n` +
-      'СТРОГО: не добавляй фактов, цифр, цитат и деталей, которых нет в исходном ' +
-      'тексте. Верни строгий JSON: {"rewritten_title_ru": string, "summary_ru": string}' +
-      `\n\n${PEOPLE_RULE}\n\n${DIRECT_RULE}`,
-    user: `ЗАГОЛОВОК: ${title}\nТЕКСТ: ${excerpt || '(нет)'}\nИСТОЧНИК: ${src}`,
-  };
-}
-
 // Что не так с рерайтом: мат, его заменители (lib/mat.js) или длина; null — всё в порядке.
-// limits — предел длины: у рубрики «Абсурд власти» прежний, у новостей короче.
-const NEWS_LIMITS = { chars: 420, sentences: 4, ask: 'максимум 3 предложения, до 350 знаков', age: true };
-export function violatesRules(summary, title = '', limits = { chars: 550, sentences: 5, ask: 'один абзац до 4 предложений' }) {
+// Для рубрики «Абсурд власти»; у одиночных новостей своя проверка (lib/voice.js).
+export function violatesRules(summary, title = '') {
   const s = summary || '';
   const bad = postMat(title, s);
   if (bad.length) return `есть мат или заменитель мата: ${bad.map((b) => `«${b.word}»`).join(', ')}`;
   const sentences = s.split(/[.!?]+(\s|$)/).filter((x) => x && x.trim().length > 3).length;
-  if (s.length > limits.chars || sentences > limits.sentences) return `слишком длинно, нужен ${limits.ask}`;
-  const age = limits.age && `${title} ${s}`.match(/\p{Lu}\p{Ll}+, \d{2}(?=[,.])/u);
-  if (age) return `возраст записан как «${age[0]}», нужно «${age[0].slice(-2)}-летний»`;
+  if (s.length > 550 || sentences > 5) return 'слишком длинно, нужен один абзац до 4 предложений';
   return null;
-}
-
-// Рерайт одной новости: первая попытка и, если правило нарушено, вторая с указанием,
-// что не так. mat — что осталось после второй: такой текст в очередь не идёт.
-// Слишком длинный — идёт, как и раньше.
-export async function rewriteStory(input) {
-  const msgs = stage2Messages(input);
-  let s2 = await chatJson(msgs);
-  let problem = violatesRules(s2.summary_ru, s2.rewritten_title_ru, NEWS_LIMITS);
-  const retried = Boolean(problem);
-  if (problem) {
-    s2 = await chatJson({
-      system: msgs.system,
-      user:
-        `${msgs.user}\n\nТвой предыдущий вариант нарушил правило: ${problem}.\n` +
-        `Прежний заголовок: «${s2.rewritten_title_ru}»\nПрежний текст: «${s2.summary_ru}»\n` +
-        'Перепиши: без мата и без заменителей мата, один абзац, максимум 3 предложения, до 350 знаков. Тот же JSON.',
-    });
-    problem = violatesRules(s2.summary_ru, s2.rewritten_title_ru, NEWS_LIMITS);
-  }
-  const title = String(s2.rewritten_title_ru || '').trim();
-  const summary = String(s2.summary_ru || '').trim();
-  return { title, summary, retried, problem, mat: postMat(title, summary) };
 }
 
 // Суть одной фразой — по ней scripts/rhyme.js ищет пару.
@@ -259,14 +214,15 @@ const essenceMessages = ({ title, text }) => ({
 // Вычитка одиночного поста (lib/proof.js). Рифмы ею не проверяем: на двух статьях
 // сразу она ошибается (проба 24.12.2026). Сбой модели посту не мешает; кончились
 // деньги — ошибка летит дальше, запись дождётся следующего запуска.
-async function checkText({ title, summary }, source) {
-  const rule = (t, s) => (postMat(t, s).length ? 'мат' : s.length > summary.length + 60 ? 'стало длиннее' : null);
+async function checkText(post, source) {
+  const size = voicePost(post).length;
+  const rule = (p) => voiceProblem(p, { strict: false }) || (voicePost(p).length > size + 60 ? 'стало длиннее' : null);
   try {
-    return await proofread({ title, summary, source }, { rule });
+    return await proofread({ ...post, source }, { rule });
   } catch (e) {
     if (e instanceof LlmAuthError) throw e;
     console.error(`Вычитка не удалась, текст идёт как есть: ${e.message}`);
-    return { ok: true, title, summary, problems: [] };
+    return { ok: true, ...post, problems: [] };
   }
 }
 
@@ -297,7 +253,7 @@ async function processRow(row, recent, stock) {
   let rewritten = false;
   let fullText = false;
   let dupOf = null;
-  let mat = null;
+  let broken = null; // какое правило голоса нарушено
   let passed = passes(s1);
   // Полный текст тянем до сверки дублей: в нём имена, ники и места, по которым
   // видно, тот же это случай или другой с похожим заголовком.
@@ -325,17 +281,17 @@ async function processRow(row, recent, stock) {
     held = Boolean(patch.content_summary);
   } else if (passed && !dup) {
     fullText = Boolean(article);
-    const rw = await rewriteStory({ ...input, excerpt: article || input.excerpt });
-    if (rw.mat.length) {
-      // Мат остался и после второй попытки. Запись хранит оценку, но без рерайта
-      // не попадёт ни в очередь, ни в канал.
-      mat = rw.mat.map((m) => m.word).join(', ');
+    const post = await writeVoice({ ...input, excerpt: article || input.excerpt });
+    if (post.problem) {
+      // Мат, нет места или героя — и после второй попытки. Запись хранит оценку, но
+      // без рерайта не попадёт ни в очередь, ни в канал.
+      broken = post.problem;
     } else {
-      const pr = await checkText(rw, `${input.title}\n${article || input.excerpt}`);
+      const pr = await checkText(post, `${input.title}\n${article || input.excerpt}`);
       if (pr.problems.length) proof = pr.problems.map((p) => `«${p.phrase}» — ${p.why}`).join('; ');
       if (pr.ok) {
-        patch.title_rewritten = pr.title || null;
-        patch.content_summary = pr.summary || null;
+        patch.title_rewritten = pr.title;
+        patch.content_summary = voicePost(pr);
       } else bad = true;
     }
     rewritten = Boolean(patch.title_rewritten && patch.content_summary);
@@ -346,7 +302,7 @@ async function processRow(row, recent, stock) {
   // Новая история встала в очередь — следующие записи этого прогона сверяются и с ней.
   if (rewritten && recent) recent.push(toStory({ ...row, ...patch }));
   if (held) stock.push(toStory({ ...row, ...patch }));
-  return { kind: 'scored', score, safety, rewritten, fullText, dupOf, mat, noText, held, proof, bad };
+  return { kind: 'scored', score, safety, rewritten, fullText, dupOf, broken, noText, held, proof, bad };
 }
 
 // budget.usd — то, что уже в базе; после записи обновляем и его, иначе left() врёт.
@@ -417,7 +373,7 @@ async function main() {
   let flagged = 0;
   let rewrites = 0;
   let dups = 0;
-  let mats = 0;
+  let brokens = 0;
   let bads = 0;
   let noTexts = 0;
   let helds = 0;
@@ -448,9 +404,9 @@ async function main() {
       } else if (r.bad) {
         bads++;
         console.log(`БРАК ${String(r.score).padStart(2)} ${row.title_original?.slice(0, 70)} — в очередь не идёт`);
-      } else if (r.mat) {
-        mats++;
-        console.log(`МАТ ${String(r.score).padStart(2)} ${row.title_original?.slice(0, 70)} — в очередь не идёт: ${r.mat}`);
+      } else if (r.broken) {
+        brokens++;
+        console.log(`НЕ ПО ПРАВИЛАМ ${String(r.score).padStart(2)} ${row.title_original?.slice(0, 70)} — в очередь не идёт: ${r.broken}`);
       } else {
         if (r.safety) flagged++;
         if (r.rewritten) rewrites++;
@@ -469,7 +425,7 @@ async function main() {
   }
 
   console.log(
-    `\nОбработано ${ok} (рерайт ${rewrites}, дублей ${dups}, снято за мат ${mats}, снято вычиткой ${bads}, без текста ${noTexts}, ждут рифму ${helds}, safety_flag ${flagged}, сатира ${satire}), ` +
+    `\nОбработано ${ok} (рерайт ${rewrites}, дублей ${dups}, не по правилам ${brokens}, снято вычиткой ${bads}, без текста ${noTexts}, ждут рифму ${helds}, safety_flag ${flagged}, сатира ${satire}), ` +
       `ошибок ${errs}${authError ? ', LLM auth/оплата: ' + authError.message : ''}`,
   );
 

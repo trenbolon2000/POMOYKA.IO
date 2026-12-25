@@ -29,6 +29,7 @@ import { findSameStory, loadRecentStories, toStory } from '../lib/dedup.js';
 import { notifyOwner } from '../lib/telegram.js';
 import { powerSourceIds, idList } from '../lib/power.js';
 import { postMat } from '../lib/mat.js';
+import { proofread } from '../lib/proof.js';
 import { NO_TEXT_MIN_SCORE, SOLO_MIN_SCORE } from '../lib/config.js';
 import { sideOf, loadStock } from '../lib/rhyme.js';
 
@@ -255,6 +256,20 @@ const essenceMessages = ({ title, text }) => ({
   user: `${title}\n${text}`,
 });
 
+// Вычитка одиночного поста (lib/proof.js). Рифмы ею не проверяем: на двух статьях
+// сразу она ошибается (проба 24.12.2026). Сбой модели посту не мешает; кончились
+// деньги — ошибка летит дальше, запись дождётся следующего запуска.
+async function checkText({ title, summary }, source) {
+  const rule = (t, s) => (postMat(t, s).length ? 'мат' : s.length > summary.length + 60 ? 'стало длиннее' : null);
+  try {
+    return await proofread({ title, summary, source }, { rule });
+  } catch (e) {
+    if (e instanceof LlmAuthError) throw e;
+    console.error(`Вычитка не удалась, текст идёт как есть: ${e.message}`);
+    return { ok: true, title, summary, problems: [] };
+  }
+}
+
 // recent — опубликованное и очередь за неделю (lib/dedup.js); null — дедуп выключен.
 async function processRow(row, recent, stock) {
   const src = `${host(row.original_url)}${row.source?.name ? ` (${row.source.name})` : ''}`;
@@ -300,6 +315,8 @@ async function processRow(row, recent, stock) {
   if (dup) dupOf = dup.story.title;
 
   let held = false;
+  let proof = null; // что нашла вычитка
+  let bad = false; // ошибки остались и после правок — в очередь не идёт
   if (passed && !dup && hold) {
     // В запас: суть лежит в content_summary, заголовка нет — поэтому ни очередь,
     // ни канал запись не видят, её видит только scripts/rhyme.js.
@@ -314,8 +331,12 @@ async function processRow(row, recent, stock) {
       // не попадёт ни в очередь, ни в канал.
       mat = rw.mat.map((m) => m.word).join(', ');
     } else {
-      patch.title_rewritten = rw.title || null;
-      patch.content_summary = rw.summary || null;
+      const pr = await checkText(rw, `${input.title}\n${article || input.excerpt}`);
+      if (pr.problems.length) proof = pr.problems.map((p) => `«${p.phrase}» — ${p.why}`).join('; ');
+      if (pr.ok) {
+        patch.title_rewritten = pr.title || null;
+        patch.content_summary = pr.summary || null;
+      } else bad = true;
     }
     rewritten = Boolean(patch.title_rewritten && patch.content_summary);
   }
@@ -325,7 +346,7 @@ async function processRow(row, recent, stock) {
   // Новая история встала в очередь — следующие записи этого прогона сверяются и с ней.
   if (rewritten && recent) recent.push(toStory({ ...row, ...patch }));
   if (held) stock.push(toStory({ ...row, ...patch }));
-  return { kind: 'scored', score, safety, rewritten, fullText, dupOf, mat, noText, held };
+  return { kind: 'scored', score, safety, rewritten, fullText, dupOf, mat, noText, held, proof, bad };
 }
 
 // budget.usd — то, что уже в базе; после записи обновляем и его, иначе left() врёт.
@@ -397,6 +418,7 @@ async function main() {
   let rewrites = 0;
   let dups = 0;
   let mats = 0;
+  let bads = 0;
   let noTexts = 0;
   let helds = 0;
   let done = 0;
@@ -409,6 +431,7 @@ async function main() {
     if (++done % SAVE_EVERY === 0) await saveSpendOnce(budget);
     try {
       const r = await processRow(row, recent, stock);
+      if (r.proof) console.log(`ВЫЧИТКА ${r.bad ? 'сняла' : 'поправила'}: ${r.proof.slice(0, 400)}`);
       ok++;
       if (r.kind === 'satire') {
         satire++;
@@ -422,6 +445,9 @@ async function main() {
       } else if (r.held) {
         helds++;
         console.log(`ЖДЁТ РИФМУ ${r.score} ${row.title_original?.slice(0, 80)}`);
+      } else if (r.bad) {
+        bads++;
+        console.log(`БРАК ${String(r.score).padStart(2)} ${row.title_original?.slice(0, 70)} — в очередь не идёт`);
       } else if (r.mat) {
         mats++;
         console.log(`МАТ ${String(r.score).padStart(2)} ${row.title_original?.slice(0, 70)} — в очередь не идёт: ${r.mat}`);
@@ -443,7 +469,7 @@ async function main() {
   }
 
   console.log(
-    `\nОбработано ${ok} (рерайт ${rewrites}, дублей ${dups}, снято за мат ${mats}, без текста ${noTexts}, ждут рифму ${helds}, safety_flag ${flagged}, сатира ${satire}), ` +
+    `\nОбработано ${ok} (рерайт ${rewrites}, дублей ${dups}, снято за мат ${mats}, снято вычиткой ${bads}, без текста ${noTexts}, ждут рифму ${helds}, safety_flag ${flagged}, сатира ${satire}), ` +
       `ошибок ${errs}${authError ? ', LLM auth/оплата: ' + authError.message : ''}`,
   );
 

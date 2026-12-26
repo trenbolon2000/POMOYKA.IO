@@ -1,16 +1,18 @@
-// «Джекпот»: вышедшие новости сами ложатся в колоду игры (@PomoykaJackpotbot).
+// «Джекпот»: новости канала попадают в колоду игры (@PomoykaJackpotbot).
 //
-// Игра складывает заголовок из трёх кусков: кто — что сделал — кого или что. Здесь
-// модель режет на них каждую новость, которая вышла в канале: одиночную, «Абсурд
-// власти», а рифму («Обмен опытом») — на две карточки. Тексты не переписываем: в игру
-// идёт то, что вышло. Карточки лежат в ветке jackpot, их раз в час забирает сервер
-// игры. Первые 116 карточек (новости по 9 ноября 2026) вшиты в саму игру.
+// Игра складывает заголовок из трёх кусков: кто — что сделал — кого или что. Режет новости
+// Claude, примерно раз в месяц, по просьбе владельца (решение 26.12.2026: DeepSeek на пробе
+// путал падежи и кто кого). Модель здесь не зовём, шаг ничего не стоит.
 //
-// Карточку нельзя удалить или перенумеровать: по номерам живут ссылки игроков и их
-// покупки. Новая карточка входит в игру со следующего дня по Москве.
+// 1. Каждая вышедшая новость ложится в очередь waiting.json: одиночная, «Абсурд власти», а
+//    рифма («Обмен опытом») — как две. Текст — как вышел в канале.
+// 2. Claude дописывает карточки в db/jackpot-cuts.json, ключ — id новости из очереди.
+// 3. Ближайший запуск переносит новость из очереди в колоду. В игру карточка входит со
+//    следующего дня по Москве. Всё лежит в ветке jackpot, её раз в час читает сервер игры.
 //
-// Карточки, нарезанные вручную, лежат в db/jackpot-cuts.json (ключ — id новости): они
-// важнее модели и ничего не стоят. Так исправлена первая нарезка, 26.12.2026.
+// Карточку нельзя удалить или перенумеровать: по номерам живут ссылки игроков и их покупки.
+// Слова править можно всегда — в том же db/jackpot-cuts.json, номера при этом остаются.
+// Первые 116 карточек (новости по 9 ноября 2026) вшиты в саму игру.
 //
 // Запуск: DECK_DIR=папка_ветки node --env-file=.env scripts/jackpot.js
 
@@ -18,74 +20,17 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { db } from '../lib/db.js';
-import { isPeak, loadBudget, saveSpend } from '../lib/budget.js';
-import { chatJson, FAST } from '../lib/llm.js';
 import { postMat } from '../lib/mat.js';
 import { loadPairs } from '../lib/rhyme.js';
 
-const DAYS = 45; // насколько старые посты смотрим; ноябрьские без карточек сюда входят
+const DAYS = 45; // насколько старые посты смотрим; в очередь новость попадает сразу после выхода
 const FIRST_POST = '2026-11-10T00:00:00Z'; // всё, что раньше, уже вшито в игру
 const FIRST_NUMBER = 1001; // номера вшитых карточек и кусков — до 120
-const CHUNK = 8; // новостей в одном запросе
-// Другая версия — колода собирается заново. Менять только до того, как игра начала её
-// брать: у вышедших карточек номера постоянные.
-const DECK_VERSION = 2;
-const MAX_TRIES = 2; // не режется два запуска подряд — новость в игру не идёт
 const FORMS = ['m', 'f', 'n', 'pl'];
-
-const RULES =
-  'Три куска новости: who — кто, did — что сделал, whom — кого или что. Подряд они читаются как заголовок этой новости. ' +
-  'Барабаны смешивают куски РАЗНЫХ новостей, поэтому каждый кусок должен грамматически подходить к любому чужому.\n' +
-  '- who: именительный падеж, 1–4 слова. Герой новости или тот, кто чудит: ведомство, мэрия, суд — тоже герой. g — род: "m", "f", "n" или "pl".\n' +
-  '- did: глагол прошедшего времени во всех четырёх родах, 1–5 слов. После него должен стоять ВИНИТЕЛЬНЫЙ падеж: «оштрафовал», «нашёл в коробке», ' +
-  '«вышел замуж за», «семь лет проверял». Если предлог нужен, он последнее слово did и тоже требует винительного («за», «на», «про», «в»).\n' +
-  '- whom: винительный падеж, 1–4 слова, сам по себе смешной и понятный.\n' +
-  // Ошибки первой нарезки, 26.12.2026.
-  'Частые ошибки:\n' +
-  '— кто кого: «79-летняя британка | оштрафовала за | салфетку» — ложь, оштрафовали её. Верно: «Инспектор | оштрафовал за салфетку | 79-летнюю британку»;\n' +
-  '— whom в чужом падеже: «рассекретил чертежи | бункера» → «рассекретил | бункер для пришельцев»; «пришёл с | пакетом» → «пришёл, надев | пакет»; «очнулась в | параличе» → возьми другую деталь;\n' +
-  '— whom — придаточное («что смерть красива») → «похвалил | собственную смерть»;\n' +
-  '— повтор: «позвали ведьм | ведьм» → «позвали в офис | ведьм»;\n' +
-  '— настоящее или будущее время («удержат», «держат») — только прошедшее.\n' +
-  'Без местоимений («его», «свою»), без точек и кавычек по краям, без мата. Смысл не искажай: подряд куски говорят правду об этой новости. ' +
-  'Обычных людей по имени не называй: «79-летняя британка», «житель Уфы»; известных — можно. ' +
-  'Обвинений в преступлениях в кусках быть не должно: барабан припишет их другому.\n';
-
-// Образцы — карточки, которые уже в игре.
-const SAMPLES = [
-  ['35-летняя медсестра', 'f', ['вышел замуж за', 'вышла замуж за', 'вышло замуж за', 'вышли замуж за'], 'автобус'],
-  ['Жители Дамарискотты', 'pl', ['принял за бигфута', 'приняла за бигфута', 'приняло за бигфута', 'приняли за бигфута'], 'бородача в меховой куртке'],
-  ['Пассажир с Кубы', 'm', ['пронёс в штанах', 'пронесла в штанах', 'пронесло в штанах', 'пронесли в штанах'], 'десять живых птиц'],
-  ['Французские власти', 'pl', ['запретил пловцу пересечь', 'запретила пловцу пересечь', 'запретило пловцу пересечь', 'запретили пловцу пересечь'], 'Ла-Манш по пути домой'],
-].map(([text, g, d, whom]) => ({ who: { text, g }, did: Object.fromEntries(FORMS.map((f, i) => [f, d[i]])), whom }));
-
-const SHAPE = '{"cards": [{"n": номер, "title": string, "who": {"text": string, "g": string}, "did": {"m": string, "f": string, "n": string, "pl": string}, "whom": string}]}';
-const listing = (items) => items.map((x, i) => `${i + 1}. ${x.title_ru ? `${x.title_ru}. ` : ''}${x.text_ru.replace(/\s+/g, ' ').slice(0, 420)}`).join('\n');
-
-export const cutMessages = (items) => ({
-  system:
-    'Ты режешь новости для игры «Джекпот»: три барабана складывают абсурдный заголовок.\n' + RULES +
-    `Образцы:\n${SAMPLES.map((s) => JSON.stringify(s)).join('\n')}\n` +
-    'title — заголовок новости по-русски, до 90 знаков, без мата. По одной карточке на каждый номер.\n' +
-    `Верни строгий JSON: ${SHAPE}`,
-  user: listing(items),
-});
-
-export const checkMessages = (items, cards) => ({
-  system:
-    'Ты — корректор игры «Джекпот». Даны новости и их карточки.\n' + RULES +
-    'Для каждой карточки сначала заполни три пробы, буквально подставив куски:\n' +
-    '- p1: «Все увидели <whom>». Звучит не по-русски («увидели пакетом», «увидели бункера») — whom исправить;\n' +
-    '- p2: «Мэрия <did.f> соседскую корову». Звучит не по-русски («пришла с соседскую корову») — did исправить: убрать предлог или взять другой глагол;\n' +
-    '- p3: кто в новости на самом деле это сделал и с кем. Не совпадает с who и whom — карточку переделать.\n' +
-    'Потом верни карточку: хорошую — слово в слово, плохую — исправленную. Одно и то же слово не может стоять и в did, и в whom.\n' +
-    'Верни строгий JSON со всеми карточками: {"cards": [{"n": номер, "p1": string, "p2": string, "p3": string, "title": string, "who": {"text": string, "g": string}, "did": {"m": string, "f": string, "n": string, "pl": string}, "whom": string}]}',
-  user: `НОВОСТИ:\n${listing(items)}\n\nКАРТОЧКИ:\n${JSON.stringify(cards)}`,
-});
 
 const PRONOUN = /(^|\s)(он|она|оно|они|его|её|их|него|неё|них|себя|себе|свой|свою|своего|свои|своих)(?=\s|$)/i;
 
-// Что не так с карточкой; null — годится.
+// Что не так с карточкой; null — годится. Подсказка тому, кто режет: кривая в игру не идёт.
 export function cardProblem(c) {
   if (!c?.who?.text || !FORMS.includes(c.who.g)) return 'нет «кто» или его рода';
   const did = FORMS.map((f) => c.did?.[f]);
@@ -97,50 +42,16 @@ export function cardProblem(c) {
   if (pieces.some((p) => PRONOUN.test(p))) return 'местоимение в куске';
   // «пришёл с», «из-за», «ради» требуют не винительного падежа — чужой кусок не подойдёт.
   if (/(^|\s)(с|со|из|из-за|от|до|у|к|ко|о|об|обо|для|ради|после|без|при|над|перед|между|против|вокруг|около|среди|возле|мимо|вместо|кроме|честь|насчёт|благодаря)$/i.test(c.did.m)) return `предлог в конце «${c.did.m}» требует не винительного падежа`;
+  if (/^(двое|трое|четверо)\s/i.test(c.whom)) return `«${c.whom}» — именительный падеж, нужен винительный`;
   const past = { f: /(ла|лась)$/, n: /(ло|лось)$/, pl: /(ли|лись)$/ };
   for (const [f, re] of Object.entries(past)) if (!c.did[f].split(/[\s,]+/).some((w) => re.test(w))) return `«${c.did[f]}» — не прошедшее время`;
   if (/^(что|чтобы|как|с|со|от|до|из|из-за|к|у|для|о|об|при|на|в|за|по)\s/i.test(c.whom)) return `«${c.whom}» — не «кого, что»`;
-  if (/^\S+(ым|им|ыми|ими)\s|^\S+(ой|ей)\s\S+[иыею](\s|$)/i.test(c.whom)) return `«${c.whom}» — не винительный падеж`;
+  if (/^\S+(ым|им|ыми|ими)\s|^\S+(ой|ей)\s\S+[иыеюя](\s|$)/i.test(c.whom)) return `«${c.whom}» — не винительный падеж`;
   const stem = (w) => w.toLowerCase().slice(0, 5);
   const used = new Set(c.did.m.split(/[\s,]+/).filter((w) => w.length > 4).map(stem));
   if (c.whom.split(/\s+/).some((w) => w.length > 4 && used.has(stem(w)))) return 'одно и то же слово в «что сделал» и «кого, что»';
   if (postMat(String(c.title || ''), pieces.join(' ')).length) return 'мат в куске';
   return null;
-}
-
-const tidy = (s) => String(s ?? '').replace(/\s+/g, ' ').trim().replace(/\.$/, '');
-const clean = (c) => ({
-  title: tidy(c?.title),
-  who: { text: tidy(c?.who?.text), g: c?.who?.g },
-  did: Object.fromEntries(FORMS.map((f) => [f, tidy(c?.did?.[f])])),
-  whom: tidy(c?.whom),
-});
-const byNumber = (r, n) => {
-  const list = Array.isArray(r?.cards) ? r.cards : [];
-  const c = list.find((x) => Number(x?.n) === n);
-  return c ? clean(c) : null;
-};
-
-// Режет пачку. На месте новости — карточка или null, если не вышло.
-export async function cutChunk(items) {
-  const first = await chatJson(cutMessages(items), FAST);
-  const draft = items.map((_, i) => ({ n: i + 1, ...(byNumber(first, i + 1) || {}) }));
-  const second = await chatJson(checkMessages(items, draft), FAST);
-  const out = [];
-  for (const [i, x] of items.entries()) {
-    let c = byNumber(second, i + 1) || clean(draft[i]);
-    const problem = cardProblem(c);
-    if (problem) {
-      // Ещё одна попытка — отдельно и с указанием, что не так.
-      const msgs = cutMessages([x]);
-      const again = await chatJson({ ...msgs, user: `${msgs.user}\n\nПрошлая карточка не годится: ${problem}. Вот она: ${JSON.stringify(c)}\nСделай другую.` }, FAST);
-      c = byNumber(again, 1) || clean(again?.cards?.[0]);
-    }
-    const left = cardProblem(c);
-    if (left) console.log(`не режется (${left}): ${(x.title_ru || x.text_ru).slice(0, 80)}`);
-    out.push(left ? null : c);
-  }
-  return out;
 }
 
 // Завтра по Москве; после 23:00 — послезавтра: игра обновляет колоду раз в час.
@@ -176,6 +87,30 @@ export function addCard(deck, item, c, from) {
   return card;
 }
 
+// Слова на вышедшей карточке меняем на месте, номера не трогаем. Кусок, который делят
+// две карточки, не меняем: поехала бы вторая.
+export function editCard(deck, number, c) {
+  const n = deck.news.find((x) => x.card === number);
+  if (!n) return false;
+  let changed = false;
+  for (const [role, piece] of [['who', { text: c.who.text, g: c.who.g }], ['did', c.did], ['whom', { text: c.whom }]]) {
+    const i = deck[role].findIndex((p) => p.id === n[role]);
+    const { id, ...now } = deck[role][i];
+    if (JSON.stringify(now) === JSON.stringify(piece)) continue;
+    if (deck.news.some((x) => x !== n && x[role] === id)) {
+      console.log(`карточка ${number}: кусок «${now.text || now.m}» общий с другой карточкой, не меняю`);
+      continue;
+    }
+    deck[role][i] = { id, ...piece };
+    changed = true;
+  }
+  if (c.text_ru && n.text_ru !== c.text_ru) {
+    n.text_ru = c.text_ru;
+    changed = true;
+  }
+  return changed;
+}
+
 const COLS = 'id, original_url, title_original, title_rewritten, content_summary, absurdity_score, source_published_at, posted_at, source:sources(name)';
 const toItem = (r, extra = {}) => ({
   id: String(r.id),
@@ -189,6 +124,7 @@ const toItem = (r, extra = {}) => ({
   ...extra,
 });
 
+// Вышедшие новости, которых нет ни в колоде, ни в очереди.
 async function loadItems(done, now) {
   const since = new Date(Math.max(Date.parse(FIRST_POST), now - DAYS * 864e5)).toISOString();
   const { data, error } = await db.from('news').select(COLS).eq('posted_to_telegram', true).gte('posted_at', since)
@@ -217,71 +153,45 @@ async function main(now = Date.now()) {
   const dir = process.env.DECK_DIR;
   if (!dir) throw new Error('Нет DECK_DIR — папки с колодой');
   const read = (name, empty) => (existsSync(join(dir, name)) ? JSON.parse(readFileSync(join(dir, name), 'utf8')) : empty);
-  let deck = read('deck.json', null);
-  let state = read('state.json', null);
-  if (!deck || state?.version !== DECK_VERSION) {
-    deck = { who: [], did: [], whom: [], news: [] };
-    state = { version: DECK_VERSION, cut: {}, tries: {} };
+  const deck = read('deck.json', { who: [], did: [], whom: [], news: [] });
+  const { cut } = read('state.json', { cut: {} });
+  if (deck.news.length !== Object.keys(cut).length) throw new Error('колода и список нарезанного не сходятся — ничего не трогаю');
+  let waiting = read('waiting.json', []);
+  const cuts = JSON.parse(readFileSync(new URL('../db/jackpot-cuts.json', import.meta.url), 'utf8'));
+  for (const [id, c] of Object.entries(cuts)) {
+    const problem = cardProblem(c);
+    if (!problem) continue;
+    console.error(`«Джекпот»: карточка ${id} не годится — ${problem}`);
+    delete cuts[id];
   }
-  const manual = JSON.parse(readFileSync(new URL('../db/jackpot-cuts.json', import.meta.url), 'utf8'));
 
-  const done = new Set([...Object.keys(state.cut), ...Object.keys(state.tries).filter((id) => state.tries[id] >= MAX_TRIES)]);
-  const all = await loadItems(done, now);
-  if (!all.length) {
-    console.log(`«Джекпот»: нового нет, свежих карточек ${deck.news.length}.`);
-    return;
-  }
+  let edited = 0;
+  for (const [id, c] of Object.entries(cuts)) if (cut[id] && editCard(deck, cut[id], c)) edited++;
+
+  const fresh = await loadItems(new Set([...Object.keys(cut), ...waiting.map((x) => x.id)]), now);
+  waiting.push(...fresh);
+
   const from = startDay(now);
   let added = 0;
-  let failed = 0;
-
-  for (const x of all.filter((i) => manual[i.id])) {
-    const { text_ru: text, ...c } = manual[x.id];
-    state.cut[x.id] = addCard(deck, text ? { ...x, text_ru: text } : x, c, from);
+  for (const x of waiting.filter((i) => cuts[i.id])) {
+    const { text_ru: text, ...c } = cuts[x.id];
+    cut[x.id] = addCard(deck, text ? { ...x, text_ru: text } : x, c, from);
     added++;
   }
-  if (added) console.log(`«Джекпот»: ${added} карточек нарезаны вручную.`);
+  waiting = waiting.filter((x) => !cut[x.id]);
 
-  const items = all.filter((x) => !manual[x.id]);
-  const budget = await loadBudget(db, now);
-  const wait = isPeak(now) || budget.left() <= 0;
-  if (wait && items.length) console.log(`«Джекпот»: ждут ${items.length}, сейчас час двойной цены или дневной потолок расходов.`);
-  for (let i = 0; !wait && i < items.length && budget.left() > 0; i += CHUNK) {
-    const part = items.slice(i, i + CHUNK);
-    let cards;
-    try {
-      cards = await cutChunk(part);
-    } catch (e) {
-      console.error(`«Джекпот»: пачка подождёт следующего запуска — ${e.message}`);
-      break;
-    }
-    part.forEach((x, k) => {
-      const c = cards[k];
-      if (!c || !(x.title_ru || c.title)) {
-        state.tries[x.id] = (state.tries[x.id] || 0) + 1;
-        failed++;
-        return;
-      }
-      state.cut[x.id] = addCard(deck, x, c, from);
-      delete state.tries[x.id];
-      added++;
-      console.log(`КАРТОЧКА ${state.cut[x.id]}: ${c.who.text} | ${c.did[c.who.g]} | ${c.whom}`);
-    });
-  }
-
-  if (!added && !failed) return;
-  const write = (name, value) => writeFileSync(join(dir, name), `${JSON.stringify(value)}\n`);
+  console.log(`«Джекпот»: карточек ${deck.news.length} (новых ${added}, исправлено ${edited}), ждут нарезки ${waiting.length}.`);
+  if (!added && !edited && !fresh.length) return;
+  const write = (name, value, space) => writeFileSync(join(dir, name), `${JSON.stringify(value, null, space)}\n`);
   write('deck.json', deck);
   write('cards.json', deck.news.map(({ card, who, did, whom, from: f }) => ({ card, who, did, whom, from: f })));
-  write('state.json', state);
-  console.log(`«Джекпот»: добавлено ${added}, в игре с ${from}; всего свежих карточек ${deck.news.length}.`);
+  write('state.json', { cut });
+  write('waiting.json', waiting, 1);
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1]).href) {
-  main()
-    .catch((e) => {
-      console.error('«Джекпот» не отработал:', e.message || e);
-      process.exitCode = 1;
-    })
-    .finally(() => saveSpend(db).catch((e) => console.error(`Расход не записан: ${e.message}`)));
+  main().catch((e) => {
+    console.error('«Джекпот» не отработал:', e.message || e);
+    process.exit(1);
+  });
 }

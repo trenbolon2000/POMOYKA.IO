@@ -81,6 +81,34 @@ jobs:
         if: ${{ !cancelled() }}
         run: node scripts/digest.js 2>&1 | tee -a "$RUNNER_TEMP/run.log"
 
+      # «Джекпот»: вышедшие новости режутся на три куска и ложатся в колоду игры —
+      # ветка jackpot, её читает сервер игры. В канал этот шаг ничего не пишет.
+      - name: jackpot
+        if: ${{ !cancelled() }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          deck="$RUNNER_TEMP/jackpot"; mkdir "$deck"
+          git -C "$deck" init -q
+          git -C "$deck" config user.name "github-actions[bot]"
+          git -C "$deck" config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git -C "$deck" remote add origin "https://x-access-token:${GH_TOKEN}@github.com/${REPO}.git"
+          # Ветки ещё нет — начинаем новую. Не ответил сам GitHub — не начинаем: иначе колода потеряется.
+          remote=$(git -C "$deck" ls-remote origin refs/heads/jackpot)
+          if [ -n "$remote" ]; then
+            git -C "$deck" fetch -q --depth=1 origin jackpot
+            git -C "$deck" checkout -q -b jackpot FETCH_HEAD
+          else
+            git -C "$deck" checkout -q --orphan jackpot
+          fi
+          DECK_DIR="$deck" node scripts/jackpot.js 2>&1 | tee -a "$RUNNER_TEMP/run.log"
+          git -C "$deck" add -A
+          git -C "$deck" diff --cached --quiet && exit 0
+          git -C "$deck" commit -q -m "колода: $(date -u +%F' '%H:%M) UTC"
+          git -C "$deck" push -q origin HEAD:jackpot
+
       - name: power archive
         if: ${{ !cancelled() && hashFiles('out/power/**') != '' }}
         env:

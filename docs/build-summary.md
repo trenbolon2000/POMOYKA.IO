@@ -132,11 +132,20 @@ scripts/filter.js      Шаг 3
 scripts/rhyme.js       рифма «СНГ — Запад»
 scripts/post.js        Шаг 4
 scripts/digest.js      Шаг 5
-.github/workflows/pipeline.yml   parse → filter → post
+scripts/jackpot.js     карточки для игры «Джекпот» (ветка jackpot)
+.github/workflows/pipeline.yml   parse → filter → rhyme → power → post → digest → jackpot
 .github/workflows/digest.yml     digest
 docs/tz-codex.md       исходное ТЗ
 CLAUDE.md              рабочие правила проекта
 ```
+
+**«Джекпот»** (решение владельца, 26.12.2026): каждая вышедшая новость попадает в игру
+@PomoykaJackpotbot. `scripts/jackpot.js` режет её на «кто — что сделал — кого, что»; рифма даёт
+две карточки; тексты идут как вышли, старые не переписываем. Карточки лежат в ветке `jackpot`
+(`deck.json` — для страницы, `cards.json` — для проверки ходов, `state.json` — что уже нарезано),
+сервер игры забирает их раз в час. Карточка входит в игру со следующего дня по Москве. Удалять и
+перенумеровывать карточки нельзя: по номерам живут ссылки и покупки. Код игры — отдельно, на Mac
+владельца (папка jackpot-cloudflare, «Паспорт — Джекпот.md»). Кнопка — только под «Итогами дня».
 
 ---
 

@@ -71,9 +71,12 @@ jobs:
           set +e -uo pipefail
           mkdir -p failures
           runs="repos/$REPO/actions/workflows/pipeline.yml/runs"
-          # Журнал запуска: без меток времени и цветов, адрес базы закрыт.
+          # Журнал запуска: без меток времени и цветов, адрес базы закрыт. Скачивает curl:
+          # gh api отказывается печатать текст с цветными метками, а в журналах они есть.
           runlog() {
-            for j in $(gh api "repos/$REPO/actions/runs/$1/jobs" --jq '.jobs[].id'); do gh api "repos/$REPO/actions/jobs/$j/logs"; done |
+            for j in $(gh api "repos/$REPO/actions/runs/$1/jobs" --jq '.jobs[].id'); do
+              curl -fsSL --retry 2 -H "Authorization: Bearer $GH_TOKEN" "https://api.github.com/repos/$REPO/actions/jobs/$j/logs" 2>&1
+            done |
               sed -E 's/^[^0-9]{0,3}[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:.]+Z //; s/\x1b\[[0-9;]*m//g; s/[a-z0-9]+\.supabase\.co/***.supabase.co/g'
           }
 

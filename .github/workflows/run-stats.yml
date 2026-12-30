@@ -2,7 +2,8 @@ name: run-stats
 
 # Счётчик запусков: сколько раз в сутки реально стартовали конвейер и «Итоги
 # дня» и во сколько. Пишет отчёт в отдельную ветку stats (не в main — чтобы не
-# мешать пушам). Нужен, чтобы видеть, помогает ли сдвиг расписания с :00/:30.
+# мешать пушам). Туда же — расход DeepSeek и журналы сбоев за неделю: на самом GitHub
+# журналы видны только после входа, а в ветке их можно прочитать и так.
 
 on:
   schedule:
@@ -60,7 +61,39 @@ jobs:
               out.append('')
           open('run-stats.md', 'w', encoding='utf-8').write('\n'.join(out))
           PY
-          cat run-stats.md
+
+      - name: spend and failures
+        continue-on-error: true # счётчик важнее: без журналов отчёт всё равно выйдет
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          set +e -uo pipefail
+          mkdir -p failures
+          runs="repos/$REPO/actions/workflows/pipeline.yml/runs"
+          # Журнал запуска: без меток времени и цветов, адрес базы закрыт.
+          runlog() {
+            for j in $(gh api "repos/$REPO/actions/runs/$1/jobs" --jq '.jobs[].id'); do gh api "repos/$REPO/actions/jobs/$j/logs"; done |
+              sed -E 's/^[^0-9]{0,3}[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:.]+Z //; s/\x1b\[[0-9;]*m//g; s/[a-z0-9]+\.supabase\.co/***.supabase.co/g'
+          }
+
+          # Расход: строка фильтра из последнего запуска, где она есть (в часы двойной цены её нет).
+          { echo; echo '## Расход DeepSeek'; echo; } > extra.md
+          for id in $(gh api "$runs?status=success&per_page=20" --jq '.workflow_runs[].id'); do
+            line=$(runlog "$id" | grep '^Потрачено за' | tail -n 1)
+            [ -n "$line" ] && { echo "$line (запуск $id)" >> extra.md; break; }
+          done
+
+          { echo; echo '## Сбои конвейера за неделю'; echo; } >> extra.md
+          since=$(date -u -d '7 days ago' +%F)
+          gh api --paginate "$runs?status=failure&created=%3E%3D$since&per_page=100" \
+            --jq '.workflow_runs[] | [.id, .created_at] | @tsv' > failed.tsv
+          while IFS=$'\t' read -r id at; do
+            steps=$(gh api "repos/$REPO/actions/runs/$id/jobs" --jq '[.jobs[].steps[] | select(.conclusion == "failure") | .name] | join(", ")')
+            runlog "$id" | tail -n 400 > "failures/$id.log"
+            echo "- $at — шаг: ${steps:-?} — [журнал](failures/$id.log)" >> extra.md
+          done < failed.tsv
+          cat extra.md >> run-stats.md; cat run-stats.md
 
       - name: save to branch stats
         env:
@@ -75,7 +108,8 @@ jobs:
           git remote add origin "https://x-access-token:${GH_TOKEN}@github.com/${REPO}.git"
           if git fetch -q --depth=1 origin stats; then git checkout -q -b stats FETCH_HEAD; else git checkout -q --orphan stats; fi
           cp ../run-stats.md run-stats.md
-          git add run-stats.md
+          rm -rf failures && mkdir failures && cp ../failures/*.log failures/ 2>/dev/null || true
+          git add -A run-stats.md failures 2>/dev/null || git add run-stats.md
           git commit -q -m "run-stats: $(date -u +'%F %H:%M') UTC" || exit 0
           for i in 1 2 3; do git push -q origin HEAD:stats && exit 0; git pull -q --rebase origin stats; done
           exit 1

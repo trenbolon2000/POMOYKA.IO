@@ -1,7 +1,9 @@
 // Шаг 5. Дайджест дня: один пост-подборка поверх уже опубликованного за сутки.
 // БЕЗ вызова LLM — чистое форматирование записей из БД (docs/tz-codex.md §10).
 //
-// Отбор: топ по absurdity_score среди записей с posted_at за последние 24 часа.
+// Отбор: топ по absurdity_score среди записей, вышедших после прошлых «Итогов дня» —
+// так ни одна новость не попадает в них дважды. Новость всего одна — «Итоги» не выходят,
+// она ждёт завтрашних (решение владельца, 30.12.2026).
 // Формат: список «переписанный заголовок + ссылка на пост в самом канале».
 // Картинка: тот же рендер, фиксированный текст «Итоги дня» (в подписи его нет).
 //
@@ -18,7 +20,8 @@ import { getState, setState } from '../lib/state.js';
 import { DIGEST_WINDOW_UTC } from '../lib/config.js';
 
 const TOP_N = 7;
-const WINDOW_HOURS = 24;
+const MIN_ITEMS = 2;
+const WINDOW_HOURS = 48; // дальше не заглядываем: вчерашняя одинокая новость ещё попадёт, старая — нет
 const TITLE_MAX = 140; // обрезка одной строки списка
 // Дайджест запускают и внешний будильник (точно в 17:47 UTC), и запасное
 // расписание GitHub (опаздывает на часы). Второй дайджест за сутки не нужен:
@@ -81,7 +84,8 @@ async function main() {
     return;
   }
 
-  const since = new Date(Date.now() - WINDOW_HOURS * 3600_000).toISOString();
+  const now = new Date();
+  const since = new Date(Math.max(Date.parse(last?.at) || 0, now.getTime() - WINDOW_HOURS * 3600_000)).toISOString();
 
   const { data: rows, error } = await db
     .from('news')
@@ -93,17 +97,18 @@ async function main() {
     .limit(TOP_N);
   if (error) throw error;
 
-  if (!rows.length) {
-    console.log('За последние 24 часа опубликованных записей нет — дайджест не отправляем.');
+  if (rows.length < MIN_ITEMS) {
+    console.log(`Новых записей после прошлых «Итогов дня»: ${rows.length}, нужно от ${MIN_ITEMS} — не отправляем.`);
     return;
   }
 
   const caption = buildCaption(rows);
-  const png = renderCard({ title: 'Итоги дня', source: dateRu(new Date()) });
+  const png = renderCard({ title: 'Итоги дня', source: dateRu(now) });
   const result = await sendPhoto(TELEGRAM_CHANNEL_ID, png, caption, undefined, JACKPOT_BUTTON);
 
   console.log(`Дайджест отправлен: msg ${result.message_id}, позиций ${rows.length}`);
-  await setState(db, LAST_KEY, { at: new Date().toISOString(), message_id: result.message_id });
+  // Время выборки, а не отправки: вышедшее между ними попадёт в следующие «Итоги».
+  await setState(db, LAST_KEY, { at: now.toISOString(), message_id: result.message_id });
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1]).href) {
